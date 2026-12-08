@@ -57,6 +57,9 @@ final class WallpaperPlayer {
     private final Map<String, String> names;
     /** wallpaper_moods: the collection's groups by time of day; empty rotates through all of it. */
     private final Map<String, Set<String>> moods;
+    /** wallpaper_video: plays instead of the pictures while it works; null shows the pictures. */
+    private WallpaperVideo video;
+    private final boolean pictures;
     /** config.xml latitude and longitude for the sun's times, and today's {sunrise, sunset} once worked out. */
     private final String latitude, longitude;
     private LocalDate sunDay;
@@ -91,11 +94,22 @@ final class WallpaperPlayer {
         names = config.wallpaperCaptions && config.wallpaperEnabled && !files.isEmpty()
                 ? WallpaperCaptions.read(files.get(0).getParentFile()) : Collections.emptyMap();
         caption = names.isEmpty() ? null : makeCaption(context, root);
-        if (config.wallpaperEnabled && !files.isEmpty()) {
-            root.addView(image, 0, new FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-            showFirst();
+        pictures = config.wallpaperEnabled && !files.isEmpty();
+        if (config.wallpaperVideo != null) {
+            video = new WallpaperVideo(context, root, config.wallpaperVideo, config.wallpaperDim, this::showPictures);
+        } else {
+            showPictures();
         }
+    }
+
+    /** The pictures, from the start or once the video turns out unplayable. */
+    private void showPictures() {
+        video = null;
+        if (!pictures) return;
+        root.addView(image, 0, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        showFirst();
+        if (active) update();
     }
 
     /**
@@ -130,11 +144,16 @@ final class WallpaperPlayer {
 
     void start() {
         active = true;
+        if (video != null) {
+            video.start();
+            return;
+        }
         update();
     }
 
     void stop() {
         active = false;
+        if (video != null) video.stop();
     }
 
     /** Drops the wallpaper texture when Home is hidden and Android asks the process to free memory. */
@@ -162,11 +181,12 @@ final class WallpaperPlayer {
     void close() {
         active = false;
         closed = true;
+        if (video != null) video.stop();
         decoder.shutdownNow();
     }
 
     void update() {
-        if (!active || closed || loading || files.isEmpty()) return;
+        if (video != null || !active || closed || loading || files.isEmpty()) return;
         String previous = preferences.getString("image", "");
         // A picture outside the time of day's group (the group changed) is replaced at once, not after the interval.
         List<File> playable = playable();
