@@ -2491,7 +2491,8 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
 
     private void updateClockVisibility() {
         boolean valid = System.currentTimeMillis() >= TIME_VALID_AFTER_MS;
-        clockBlock.setVisibility(valid ? View.VISIBLE : View.INVISIBLE);
+        // nave_screens: the time is on the Nave's left screen; INVISIBLE keeps the top bar's height.
+        clockBlock.setVisibility(valid && !wallpaperPlayer.naveClock() ? View.VISIBLE : View.INVISIBLE);
         handler.removeCallbacks(clockCheck);
         if (valid) {
             updateGreeting();

@@ -59,6 +59,8 @@ final class WallpaperPlayer {
     private final Map<String, Set<String>> moods;
     /** wallpaper_video: plays instead of the pictures while it works; null shows the pictures. */
     private WallpaperVideo video;
+    /** nave_screens: the clock and the music drawn onto the Nave's side screens; null when off. */
+    private NaveScreens nave;
     private final boolean pictures;
     /** config.xml latitude and longitude for the sun's times, and today's {sunrise, sunset} once worked out. */
     private final String latitude, longitude;
@@ -97,6 +99,8 @@ final class WallpaperPlayer {
         pictures = config.wallpaperEnabled && !files.isEmpty();
         if (config.wallpaperVideo != null) {
             video = new WallpaperVideo(context, root, config.wallpaperVideo, config.wallpaperDim, this::showPictures);
+            // Over the video and its shade, under Home's own views.
+            nave = config.naveScreens ? new NaveScreens(context, root, video.layers()) : null;
         } else {
             showPictures();
         }
@@ -105,6 +109,8 @@ final class WallpaperPlayer {
     /** The pictures, from the start or once the video turns out unplayable. */
     private void showPictures() {
         video = null;
+        if (nave != null) nave.hide();
+        nave = null;
         if (!pictures) return;
         root.addView(image, 0, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -142,10 +148,16 @@ final class WallpaperPlayer {
         }
     }
 
+    /** True while the Nave's own clock shows the time, so Home's clock can step aside. */
+    boolean naveClock() {
+        return nave != null;
+    }
+
     void start() {
         active = true;
         if (video != null) {
             video.start();
+            if (nave != null) nave.start();
             return;
         }
         update();
@@ -154,6 +166,7 @@ final class WallpaperPlayer {
     void stop() {
         active = false;
         if (video != null) video.stop();
+        if (nave != null) nave.stop();
     }
 
     /** Drops the wallpaper texture when Home is hidden and Android asks the process to free memory. */
@@ -182,6 +195,7 @@ final class WallpaperPlayer {
         active = false;
         closed = true;
         if (video != null) video.stop();
+        if (nave != null) nave.stop();
         decoder.shutdownNow();
     }
 

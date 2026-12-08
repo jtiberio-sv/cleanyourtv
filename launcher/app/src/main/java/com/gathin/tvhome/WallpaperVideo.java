@@ -55,7 +55,12 @@ final class WallpaperVideo implements SurfaceHolder.Callback {
         return new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
     }
 
-    void start() {
+    /** How many views this adds at the bottom of the root: the video and, with a dim, its shade. */
+    int layers() {
+        return shade != null ? 2 : 1;
+    }
+
+        void start() {
         active = true;
         open();
     }

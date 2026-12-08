@@ -188,6 +188,8 @@ final class Config {
     File wallpaperVideo;
     /** Top-bar eye button that fades the clock and the apps out to look at the wallpaper (theme wallpaper_view_button). */
     boolean wallpaperViewButton;
+    /** The Nave video's side screens: clock on the left, what plays on the right (theme nave_screens, needs wallpaper_video). */
+    boolean naveScreens;
     /** The dock band's opacity in percent (config.json dock_opacity, 30-100): below 100 the wallpaper shows through. */
     final int dockOpacity;
     /**
@@ -669,6 +671,7 @@ final class Config {
         boolean videoOn = json != null && bool(json, "wallpaper_video", false) && wallpaperEnabled;
         config.wallpaperVideo = videoOn && video.isFile() && video.length() > 0 ? video : null;
         config.wallpaperViewButton = json != null && bool(json, "wallpaper_view_button", false);
+        config.naveScreens = config.wallpaperVideo != null && bool(json, "nave_screens", false);
         return config;
     }
 
