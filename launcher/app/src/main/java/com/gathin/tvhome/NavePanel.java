@@ -88,6 +88,13 @@ final class NavePanel {
         };
     }
 
+    /** The groups without the four lamps at the foot of the panel (the ones that follow a band), for nave_buttons. */
+    static Light[][] withoutFootLamps(Light[][] groups) {
+        java.util.List<Light[]> kept = new java.util.ArrayList<>();
+        for (Light[] group : groups) if (group[0].level >= ALL) kept.add(group);
+        return kept.toArray(new Light[0][]);
+    }
+
     /** The rectangle a group and its glow cover on a view of width x height: {left, top, right, bottom}. */
     static float[] area(Light[] group, float width, float height) {
         float[] v = NaveScreens.videoOnView(width, height);

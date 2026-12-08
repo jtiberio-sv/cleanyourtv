@@ -65,7 +65,8 @@ final class NaveScreens {
     private final NowPlaying nowPlaying;
     private boolean started;
 
-    NaveScreens(Context context, FrameLayout root, int index) {
+    /** {@code keys}: nave_buttons, whose keys take the place of the four lamps under the map (NaveButtons.Tray). */
+    NaveScreens(Context context, FrameLayout root, int index, boolean keys) {
         Typeface medium = font(context, R.font.outfit_medium);
         Typeface regular = font(context, R.font.outfit_regular);
         clock = new ClockScreen(context, medium, regular);
@@ -73,8 +74,8 @@ final class NaveScreens {
         music = new MusicScreen(context, medium, regular);
         leds.music = music;
         clock.music = music;
-        NavePanel.Light[][] groups = NavePanel.groups();
-        layers = new Layer[3 + groups.length];
+        NavePanel.Light[][] groups = keys ? NavePanel.withoutFootLamps(NavePanel.groups()) : NavePanel.groups();
+        layers = new Layer[3 + groups.length + (keys ? 1 : 0)];
         layers[0] = clock;
         layers[1] = music;
         layers[2] = leds;
@@ -83,6 +84,7 @@ final class NaveScreens {
             glow.music = music;
             layers[3 + g] = glow;
         }
+        if (keys) layers[layers.length - 1] = new NaveButtons.Tray(context);
         music.followers = layers;
         for (int i = 0; i < layers.length; i++) root.addView(layers[i], index + i, new FrameLayout.LayoutParams(0, 0));
         // Each layer covers only its own rectangle of Home, worked out from Home's size.

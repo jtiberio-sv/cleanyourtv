@@ -101,7 +101,7 @@ final class WallpaperPlayer {
             video = new WallpaperVideo(context, root, config.wallpaperVideo, config.wallpaperVideoStart, config.wallpaperDim,
                     this::showPictures);
             // Over the video and its shade, under Home's own views.
-            nave = config.naveScreens ? new NaveScreens(context, root, video.layers()) : null;
+            nave = config.naveScreens ? new NaveScreens(context, root, video.layers(), config.naveButtons) : null;
         } else {
             showPictures();
         }

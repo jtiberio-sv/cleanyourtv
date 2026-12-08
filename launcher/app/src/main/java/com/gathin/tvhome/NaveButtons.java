@@ -1,13 +1,15 @@
 package com.gathin.tvhome;
 
+import android.annotation.SuppressLint;
+import android.content.Context;
 import android.content.res.ColorStateList;
 import android.graphics.Canvas;
 import android.graphics.ColorFilter;
 import android.graphics.LinearGradient;
 import android.graphics.Paint;
 import android.graphics.PixelFormat;
-import android.graphics.RadialGradient;
 import android.graphics.Rect;
+import android.graphics.RectF;
 import android.graphics.Shader;
 import android.graphics.drawable.Drawable;
 import android.view.View;
@@ -15,26 +17,24 @@ import android.view.ViewGroup;
 import android.widget.TextView;
 
 /**
- * Theme key nave_buttons, for the Nave wallpaper: the top-bar buttons (volume, eye, gear) become three more lenses at
- * the right end of the LED row above the windscreen, instead of white pills floating over the window frame. Each
- * button is a round lens (metal rim, dark glass, cyan icon) seen straight on, upright: the lenses at that end of the
- * row lean 34° with the wall's curve, but tilted buttons with tilted icons read as crooked, so they keep the lenses'
- * centre line, pitch and size and stand level. Focus lights the rim and a cyan halo instead of the white pill.
+ * Theme key nave_buttons, for the Nave wallpaper: the top-bar buttons (volume, eye, gear) become keys at the foot of
+ * the cockpit's centre panel, under the map, in place of the four little lamps there: a dark tray (Tray, a layer of
+ * NaveScreens) covers the lamps and the keys sit on it, centred, at the lamps' own pitch. Each key is drawn level
+ * (metal edge, dark glass, cyan icon); focus lights the edge and a cyan halo instead of the white pill.
  *
  * <p>Only the drawing and the place on screen change: the buttons stay in the top bar's layout, so the focus order,
  * the keys and the menus anchored to them work as before.
  */
 final class NaveButtons {
-    /**
-     * The lens at the right end of the row (the 18th), measured on a frame of the 1920x1080 video: an ellipse of
-     * 33 x 22.5 px semi-axes centred at y 37.5, leaning 34°, about 63 x 54 px on screen. A button is a circle of about
-     * that size, in video pixels.
-     */
-    static final float R = 29, Y = 37.5f;
-    /** The row's own spacing, so the buttons read as the next lenses. */
-    static final float PITCH = (NaveScreens.LED_X1 - NaveScreens.LED_X0) / (NaveScreens.LEDS - 1);
-    /** The round face's radius and the icon's size before the squash, in dp; the view is 42dp, room for the halo. */
-    static final float FACE_DP = 16, ICON_DP = 13;
+    /** A key's size, the keys' pitch (the four lamps') and their centre line, in pixels of the 1920x1080 video. */
+    static final float KEY_W = 88, KEY_H = 40, PITCH = 109.5f, Y = 1051, CENTRE_X = 960;
+    /** The tray under the keys, over the four lamps (767-1152 across, 1067 down to the frame's edge). */
+    static final float[] TRAY = {744, 1022, 1176, 1100};
+    static final float TRAY_RADIUS = 14;
+    /** The key's face width before the view is scaled to the video, in dp; the view is 42dp, room for the halo. */
+    static final float FACE_DP = 32;
+    /** The icon's height, in video pixels. */
+    static final float ICON_PX = 20;
     /** How much a focused button swells. */
     static final float FOCUS_SCALE = 1.06f;
 
@@ -44,23 +44,23 @@ final class NaveButtons {
     private NaveButtons() {
     }
 
-    /** The centre of button {@code index} (0 = leftmost) in the 1920x1080 video. */
-    static float[] slot(int index) {
-        return new float[]{NaveScreens.LED_X1 + PITCH * (index + 1), Y};
+    /** The centre of button {@code index} of {@code count} (0 = leftmost) in the 1920x1080 video. */
+    static float[] slot(int index, int count) {
+        return new float[]{CENTRE_X + (index - (count - 1) / 2f) * PITCH, Y};
     }
 
-    /** Half the width a button takes on screen, in video pixels. */
+    /** Half the width a key takes on screen, in video pixels. */
     static float halfWidth() {
-        return R;
+        return KEY_W / 2;
     }
 
-    /** The view's scale that brings a round face of {@code facePx} to R, with the video drawn at {@code videoScale}. */
+    /** The view's scale that brings a face {@code facePx} wide to KEY_W, with the video drawn at {@code videoScale}. */
     static float scale(float facePx, float videoScale) {
-        return R * videoScale / facePx;
+        return KEY_W * videoScale / facePx;
     }
 
     /**
-     * Restyles the buttons of {@code bar} and keeps them over the lenses' row of {@code root}, where the wallpaper is
+     * Restyles the buttons of {@code bar} and keeps them on the keys' row of {@code root}, where the wallpaper is
      * drawn. Call once the buttons are set up (icon-only, focus listeners), since this replaces the focus listener.
      */
     static void apply(ViewGroup bar, View root, float density, boolean animate, long focusMs) {
@@ -92,7 +92,7 @@ final class NaveButtons {
         Drawable icon = button.getCompoundDrawablesRelative()[0];
         button.setCompoundDrawableTintList(ICON);
         if (icon == null) return;
-        int size = Math.round(ICON_DP * density);
+        int size = Math.round(ICON_PX / KEY_W * FACE_DP * density);
         icon.setBounds(0, 0, size, size);
         button.setCompoundDrawablesRelative(icon, null, null, null);
         button.setCompoundDrawablePadding(0);
@@ -106,7 +106,11 @@ final class NaveButtons {
         return NaveScreens.videoOnView(root.getWidth(), root.getHeight())[0];
     }
 
-    /** Moves each shown button onto its lens slot; the layout keeps their order, left to right. */
+    private static boolean shown(View button) {
+        return button.getVisibility() == View.VISIBLE && button.getBackground() instanceof Face;
+    }
+
+    /** Moves each shown button onto its key slot; the layout keeps their order, left to right. */
     private static void place(ViewGroup bar, View root, float facePx) {
         if (root.getWidth() == 0 || bar.getWidth() == 0) return;
         float[] video = NaveScreens.videoOnView(root.getWidth(), root.getHeight());
@@ -115,11 +119,13 @@ final class NaveButtons {
         bar.getLocationInWindow(barAt);
         root.getLocationInWindow(rootAt);
         float base = scale(facePx, video[0]);
+        int count = 0;
+        for (int i = 0; i < bar.getChildCount(); i++) if (shown(bar.getChildAt(i))) count++;
         int index = 0;
         for (int i = 0; i < bar.getChildCount(); i++) {
             View button = bar.getChildAt(i);
-            if (button.getVisibility() != View.VISIBLE || !(button.getBackground() instanceof Face)) continue;
-            float[] at = slot(index++);
+            if (!shown(button)) continue;
+            float[] at = slot(index++, count);
             float x = video[1] + at[0] * video[0];
             float y = video[2] + at[1] * video[0];
             float laidX = barAt[0] - rootAt[0] + button.getLeft() + button.getWidth() / 2f;
@@ -133,18 +139,22 @@ final class NaveButtons {
         }
     }
 
-    /** A lens seen face-on: brushed metal rim, a dark groove, smoked glass; focused, the rim and a halo go cyan. */
+    /** A key seen straight on: metal edge, dark glass; focused, the edge and a halo go cyan. */
     static final class Face extends Drawable {
-        private final float radius;
-        private final Paint rim = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint groove = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final float width, height, corner, inset;
+        private final Paint edge = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint glass = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint halo = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF box = new RectF();
         private boolean focused;
 
-        Face(float radius) {
-            this.radius = radius;
-            groove.setColor(0xFF0B0C0F);
+        Face(float width) {
+            this.width = width;
+            height = width * KEY_H / KEY_W;
+            corner = width * 8 / KEY_W;
+            inset = width * 2.5f / KEY_W;
+            halo.setStyle(Paint.Style.STROKE);
+            halo.setStrokeWidth(width * 3 / KEY_W);
         }
 
         @Override
@@ -154,25 +164,31 @@ final class NaveButtons {
 
         private void shade() {
             Rect b = getBounds();
-            float cx = b.exactCenterX(), cy = b.exactCenterY(), r = radius;
-            // Lit from the lower right, as the lenses at this end of the row.
-            rim.setShader(focused
-                    ? new LinearGradient(cx - r, cy - r, cx + r, cy + r, 0xFF4FB8D6, 0xFFB4F2FF, Shader.TileMode.CLAMP)
-                    : new LinearGradient(cx - r, cy - r, cx + r, cy + r, 0xFF6E7178, 0xFFE2E4E8, Shader.TileMode.CLAMP));
-            glass.setShader(new RadialGradient(cx + r * 0.15f, cy + r * 0.2f, r * 0.8f,
-                    focused ? 0xFF103A4A : 0xFF3A3533, focused ? 0xFF061820 : 0xFF17171B, Shader.TileMode.CLAMP));
-            halo.setShader(new RadialGradient(cx, cy, r * 1.3f, new int[]{0xB000D9FF, 0x6000D9FF, 0x0000D9FF},
-                    new float[]{0.72f, 0.84f, 1f}, Shader.TileMode.CLAMP));
+            float cx = b.exactCenterX(), cy = b.exactCenterY(), w = width / 2, h = height / 2;
+            edge.setShader(focused
+                    ? new LinearGradient(cx - w, cy - h, cx + w, cy + h, 0xFF4FB8D6, 0xFFB4F2FF, Shader.TileMode.CLAMP)
+                    : new LinearGradient(cx - w, cy - h, cx + w, cy + h, 0xFF6E7178, 0xFFA9ADB6, Shader.TileMode.CLAMP));
+            glass.setShader(new LinearGradient(cx, cy - h, cx, cy + h,
+                    focused ? 0xFF14465A : 0xFF2A2B31, focused ? 0xFF0A2A36 : 0xFF1C1D22, Shader.TileMode.CLAMP));
         }
 
         @Override
         public void draw(Canvas canvas) {
             Rect b = getBounds();
-            float cx = b.exactCenterX(), cy = b.exactCenterY(), r = radius;
-            if (focused) canvas.drawCircle(cx, cy, r * 1.3f, halo);
-            canvas.drawCircle(cx, cy, r, rim);
-            canvas.drawCircle(cx, cy, r * 0.8f, groove);
-            canvas.drawCircle(cx, cy, r * 0.74f, glass);
+            float cx = b.exactCenterX(), cy = b.exactCenterY(), w = width / 2, h = height / 2;
+            if (focused) {
+                // a soft cyan halo: three rings, fainter outwards
+                float step = width * 2.2f / KEY_W;
+                for (int i = 3; i >= 1; i--) {
+                    halo.setColor((0x00D9FF) | ((int) (200 / (i + 0.5f)) << 24));
+                    box.set(cx - w - step * i, cy - h - step * i, cx + w + step * i, cy + h + step * i);
+                    canvas.drawRoundRect(box, corner + step * i, corner + step * i, halo);
+                }
+            }
+            box.set(cx - w, cy - h, cx + w, cy + h);
+            canvas.drawRoundRect(box, corner, corner, edge);
+            box.inset(inset, inset);
+            canvas.drawRoundRect(box, corner - inset, corner - inset, glass);
         }
 
         @Override
@@ -202,6 +218,57 @@ final class NaveButtons {
         @Override
         public int getOpacity() {
             return PixelFormat.TRANSLUCENT;
+        }
+    }
+
+    /** The dark tray the keys sit on, over the four lamps under the map; drawn under Home's views, over the video. */
+    @SuppressLint("ViewConstructor")   // built in code only
+    static final class Tray extends NaveScreens.Layer {
+        private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint rim = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint shine = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF box = new RectF();
+        private float scale = 1, dx, dy;
+
+        Tray(Context context) {
+            super(context);
+            fill.setColor(0xFF14161B);
+            rim.setStyle(Paint.Style.STROKE);
+            rim.setColor(0xFF4E525C);
+            shine.setColor(0xFF6E7480);
+        }
+
+        @Override
+        RectF area(int width, int height) {
+            float[] v = NaveScreens.videoOnView(width, height);
+            return new RectF(TRAY[0] * v[0] + v[1], TRAY[1] * v[0] + v[2], TRAY[2] * v[0] + v[1],
+                    TRAY[3] * v[0] + v[2]);
+        }
+
+        @Override
+        void placed(int width, int height) {
+            float[] v = NaveScreens.videoOnView(width, height);
+            scale = v[0];
+            dx = v[1];
+            dy = v[2];
+            rim.setStrokeWidth(2 * scale);
+            shine.setStrokeWidth(scale);
+        }
+
+        @Override
+        void drawHome(Canvas canvas) {
+            box.set(TRAY[0] * scale + dx, TRAY[1] * scale + dy, TRAY[2] * scale + dx, TRAY[3] * scale + dy);
+            float r = TRAY_RADIUS * scale;
+            canvas.drawRoundRect(box, r, r, fill);
+            box.inset(scale, scale);
+            canvas.drawRoundRect(box, r, r, rim);
+            float y = (TRAY[1] + 2) * scale + dy;
+            canvas.drawLine((TRAY[0] + TRAY_RADIUS) * scale + dx, y, (TRAY[2] - TRAY_RADIUS) * scale + dx, y, shine);
+        }
+
+        @Override
+        boolean followsMusic() {
+            return false;
         }
     }
 }

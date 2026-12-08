@@ -1597,7 +1597,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     /** The clock and the apps are faded out so only the wallpaper and the top buttons show. */
     private boolean viewMode;
     private TextView btnViewMode;
-    /** nave_buttons: the top buttons drawn as lenses of the Nave's LED row. */
+    /** nave_buttons: the top buttons drawn as keys under the Nave's map. */
     private boolean naveButtons;
 
     /**

@@ -192,7 +192,7 @@ final class Config {
     boolean wallpaperViewButton;
     /** The Nave video's side screens: clock on the left, what plays on the right (theme nave_screens, needs wallpaper_video). */
     boolean naveScreens;
-    /** The top buttons as lenses at the end of the Nave's LED row (theme nave_buttons, NaveButtons). */
+    /** The top buttons as keys under the Nave's map, over its four lamps (theme nave_buttons, NaveButtons). */
     boolean naveButtons;
     /** The dock band's opacity in percent (config.json dock_opacity, 30-100): below 100 the wallpaper shows through. */
     final int dockOpacity;
