@@ -6,6 +6,7 @@ import android.graphics.Canvas;
 import android.graphics.LinearGradient;
 import android.graphics.Matrix;
 import android.graphics.Paint;
+import android.graphics.RadialGradient;
 import android.graphics.Shader;
 import android.graphics.Typeface;
 import android.text.TextPaint;
@@ -23,8 +24,10 @@ import java.util.Locale;
  * Theme key nave_screens, for the Nave video (wallpaper_video): the two side screens of the cockpit come alive. The
  * left one shows the time and the date, the right one what is playing (title, artist and the spectrum) while a media
  * session plays. Each screen is a view drawn in a flat box and mapped onto the glass with a perspective matrix, so
- * the text sits in the screen as if the cockpit drew it. The clock redraws once a minute; the right screen redraws
- * at about 30 fps only while music plays and Home is in front.
+ * the text sits in the screen as if the cockpit drew it. The 18 LEDs above the windscreen, dark in the video, light
+ * up with the same spectrum, mirrored as in the Ambient app: bass in the two middle LEDs, treble at the ends, with a
+ * kick on the bass. The clock redraws once a minute; the right screen and the LEDs redraw at about 30 fps only while
+ * music plays and Home is in front.
  */
 final class NaveScreens {
     /** The glass of each screen in the 1920x1080 video: top-left, top-right, bottom-right, bottom-left. */
@@ -33,6 +36,14 @@ final class NaveScreens {
     static final float VIDEO_W = 1920, VIDEO_H = 1080;
     /** The flat box each screen is drawn in before the perspective. */
     static final float FLAT_W = 680, FLAT_H = 300;
+    /**
+     * The LED row above the windscreen in the 1920x1080 video, measured on a frame: 18 lenses evenly spaced on one
+     * line, the ones at the ends larger because the wall curves towards the camera.
+     */
+    static final int LEDS = 18;
+    static final float LED_X0 = 362.5f, LED_X1 = 1556.5f, LED_Y = 36.5f, LED_R_MID = 15, LED_R_END = 19;
+    /** The Tyber gradient the LEDs take, from the bass in the middle to the treble at the ends. */
+    private static final int[] TYBER = {0xFF00D9FF, 0xFF3B82F6, 0xFF8B5CF6, 0xFFD946EF, 0xFFEC4899};
     private static final int CYAN = 0xFF8CEBFF;
     private static final long FRAME_MS = 33;
 
@@ -45,9 +56,12 @@ final class NaveScreens {
         Typeface medium = font(context, R.font.outfit_medium);
         Typeface regular = font(context, R.font.outfit_regular);
         clock = new ClockScreen(context, medium, regular);
-        music = new MusicScreen(context, medium, regular);
+        LedRow leds = new LedRow(context);
+        music = new MusicScreen(context, medium, regular, leds);
+        leds.music = music;
         root.addView(clock, index, fill());
         root.addView(music, index + 1, fill());
+        root.addView(leds, index + 2, fill());
         nowPlaying = new NowPlaying(context, music);
     }
 
@@ -69,6 +83,7 @@ final class NaveScreens {
         stop();
         clock.setVisibility(View.GONE);
         music.setVisibility(View.GONE);
+        music.leds.setVisibility(View.GONE);
     }
 
     private static Typeface font(Context context, int id) {
@@ -96,6 +111,19 @@ final class NaveScreens {
             out[i + 1] = glass[i + 1] * scale + dy;
         }
         return out;
+    }
+
+    /** LED i of the row, left to right: its centre and lens radius in the video, {x, y, r}. */
+    static float[] led(int i) {
+        float middle = (LEDS - 1) / 2f;
+        float off = Math.abs(i - middle) / middle;
+        float x = LED_X0 + i * (LED_X1 - LED_X0) / (LEDS - 1);
+        return new float[]{x, LED_Y, LED_R_MID + (LED_R_END - LED_R_MID) * off * off};
+    }
+
+    /** The spectrum pair LED i shows, mirrored: 0 (bass) for the two middle LEDs, LEDS / 2 - 1 (treble) at the ends. */
+    static int ledBar(int i) {
+        return (int) Math.abs(i - (LEDS - 1) / 2f);
     }
 
     /** "TER · 8 DEZ": weekday and month without the abbreviation dot, in capitals, in the TV's language. */
@@ -204,12 +232,16 @@ final class NaveScreens {
         private final float[] target = new float[BARS];
         private final float[] shown = new float[BARS];
         private final Runnable frame = this::frame;
+        final LedRow leds;
         private String titleText = "", artistText = "";
         private CharSequence titleFit = "", artistFit = "";
         private boolean playing;
+        /** The bass lately, and the kick: 1 when the bass jumps above it, then fading. */
+        private float bassAverage, kick;
 
-        MusicScreen(Context context, Typeface medium, Typeface regular) {
+        MusicScreen(Context context, Typeface medium, Typeface regular, LedRow leds) {
             super(context, RIGHT);
+            this.leds = leds;
             title = text(medium, 52, CYAN);
             artist = text(regular, 38, 0xC8D9B8FF);
             bars.setShader(new LinearGradient(BAR_X0, 0, BAR_X1, 0,
@@ -227,11 +259,14 @@ final class NaveScreens {
             if (!playing) {
                 java.util.Arrays.fill(target, 0);
                 java.util.Arrays.fill(shown, 0);
+                bassAverage = 0;
+                kick = 0;
                 removeCallbacks(frame);
             } else if (!was) {
                 frame();
             }
             invalidate();
+            leds.invalidate();
         }
 
         @Override
@@ -251,8 +286,22 @@ final class NaveScreens {
             for (int i = 0; i < BARS; i++) {
                 shown[i] = target[i] > shown[i] ? target[i] : shown[i] * 0.82f + target[i] * 0.18f;
             }
+            float bass = Math.max(target[0], Math.max(target[1], target[2]));
+            kick = bass - bassAverage > 0.25f ? 1 : kick * 0.8f;
+            bassAverage = bassAverage * 0.9f + bass * 0.1f;
             invalidate();
+            leds.invalidate();
             postDelayed(frame, FRAME_MS);
+        }
+
+        boolean playing() {
+            return playing;
+        }
+
+        /** How lit the LEDs of spectrum pair bar are, 0 and up (past 1 they stay at full). */
+        float ledLevel(int bar) {
+            float level = Math.max(shown[2 * bar], shown[2 * bar + 1]);
+            return (float) Math.pow(level, 1.5) * 1.15f + (bar < 2 ? 0.6f * kick : 0);
         }
 
         @Override
@@ -267,6 +316,79 @@ final class NaveScreens {
                 float x = BAR_X0 + i * step + (step - width) / 2;
                 canvas.drawRoundRect(x, BAR_BASE - h, x + width, BAR_BASE, 3, 3, bars);
             }
+        }
+    }
+
+    /**
+     * The LED row above the windscreen. Each LED is a lit lens and the halo it throws on the wall, two radial
+     * gradients built once per size in the colour of its spectrum pair; a frame only changes their alpha. Nothing is
+     * drawn while no music plays, so the row looks as the video has it (dark).
+     */
+    @SuppressLint("ViewConstructor")   // built in code only
+    static final class LedRow extends View {
+        private static final float HALO = 3, SQUASH = 0.88f;
+        private final Paint[] lens = new Paint[LEDS], halo = new Paint[LEDS];
+        private final float[] x = new float[LEDS], y = new float[LEDS], r = new float[LEDS];
+        MusicScreen music;
+
+        LedRow(Context context) {
+            super(context);
+            setFocusable(false);
+            setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+        }
+
+        @Override
+        protected void onSizeChanged(int w, int h, int oldw, int oldh) {
+            float scale = Math.max(w / VIDEO_W, h / VIDEO_H);
+            float dx = (w - VIDEO_W * scale) / 2, dy = (h - VIDEO_H * scale) / 2;
+            for (int i = 0; i < LEDS; i++) {
+                float[] led = led(i);
+                x[i] = led[0] * scale + dx;
+                y[i] = led[1] * scale + dy;
+                r[i] = led[2] * scale;
+                int color = tyber(ledBar(i) / (LEDS / 2f - 1));
+                int core = blend(color, 0xFFFFFFFF, 0.25f);
+                lens[i] = new Paint(Paint.ANTI_ALIAS_FLAG);
+                lens[i].setShader(new RadialGradient(x[i], y[i], r[i],
+                        new int[]{core, color, color & 0x00FFFFFF}, new float[]{0, 0.8f, 1}, Shader.TileMode.CLAMP));
+                halo[i] = new Paint(Paint.ANTI_ALIAS_FLAG);
+                halo[i].setShader(new RadialGradient(x[i], y[i], r[i] * HALO,
+                        new int[]{(color & 0x00FFFFFF) | 0x66000000, (color & 0x00FFFFFF) | 0x22000000,
+                                color & 0x00FFFFFF}, new float[]{0, 0.35f, 1}, Shader.TileMode.CLAMP));
+            }
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            if (music == null || !music.playing() || lens[0] == null) return;
+            for (int i = 0; i < LEDS; i++) {
+                int alpha = Math.round(Math.min(1, music.ledLevel(ledBar(i))) * 255);
+                if (alpha < 3) continue;
+                halo[i].setAlpha(alpha);
+                lens[i].setAlpha(alpha);
+                int save = canvas.save();
+                // seen from below the lenses are a little flatter than round
+                canvas.scale(1, SQUASH, x[i], y[i]);
+                canvas.drawCircle(x[i], y[i], r[i] * HALO, halo[i]);
+                canvas.drawCircle(x[i], y[i], r[i], lens[i]);
+                canvas.restoreToCount(save);
+            }
+        }
+
+        /** The Tyber gradient at t, 0-1. */
+        static int tyber(float t) {
+            float k = Math.max(0, Math.min(1, t)) * (TYBER.length - 1);
+            int i = Math.min(TYBER.length - 2, (int) k);
+            return blend(TYBER[i], TYBER[i + 1], k - i);
+        }
+
+        static int blend(int a, int b, float t) {
+            int out = 0xFF000000;
+            for (int shift = 0; shift <= 16; shift += 8) {
+                int ca = (a >> shift) & 0xFF, cb = (b >> shift) & 0xFF;
+                out |= Math.round(ca + (cb - ca) * t) << shift;
+            }
+            return out;
         }
     }
 }

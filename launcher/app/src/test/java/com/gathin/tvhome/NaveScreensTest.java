@@ -46,4 +46,30 @@ public class NaveScreensTest {
         assertEquals(1, levels[3], 0.001f);
         assertEquals(0, levels[17], 0.001f);
     }
+
+    @Test public void ledsAreMirroredWithTheBassInTheMiddle() {
+        assertEquals(0, NaveScreens.ledBar(8));
+        assertEquals(0, NaveScreens.ledBar(9));
+        assertEquals(8, NaveScreens.ledBar(0));
+        assertEquals(8, NaveScreens.ledBar(17));
+        for (int i = 0; i < NaveScreens.LEDS; i++) {
+            assertEquals(NaveScreens.ledBar(i), NaveScreens.ledBar(NaveScreens.LEDS - 1 - i));
+            assertTrue(2 * NaveScreens.ledBar(i) + 1 < NaveScreens.MusicScreen.BARS);
+        }
+    }
+
+    @Test public void ledRowSpansTheMeasuredLensesSymmetrically() {
+        float[] first = NaveScreens.led(0), last = NaveScreens.led(17), middle = NaveScreens.led(8);
+        assertEquals(362.5f, first[0], 0.01f);
+        assertEquals(1556.5f, last[0], 0.01f);
+        assertEquals(1920 - first[0], last[0] + 1, 0.01f);
+        assertEquals(first[2], last[2], 0.001f);
+        assertTrue(middle[2] < first[2]);
+    }
+
+    @Test public void tyberGradientRunsCyanToPink() {
+        assertEquals(0xFF00D9FF, NaveScreens.LedRow.tyber(0));
+        assertEquals(0xFFEC4899, NaveScreens.LedRow.tyber(1));
+        assertEquals(0xFF8B5CF6, NaveScreens.LedRow.tyber(0.5f));
+    }
 }
