@@ -362,6 +362,15 @@
                     android:drawableStart="@drawable/ic_apps_pill"
                     android:nextFocusDown="@+id/grid" />
 
+                <!-- wallpaper_view_button: hides the clock and the apps to look at the wallpaper. -->
+                <TextView
+                    android:id="@+id/btnViewMode"
+                    style="@style/TopButtonIcon"
+                    android:visibility="gone"
+                    android:contentDescription="@string/view_wallpaper"
+                    android:drawableStart="@drawable/ic_visibility_off"
+                    android:nextFocusDown="@+id/grid" />
+
                 <TextView
                     android:id="@+id/btnSettings"
                     style="@style/TopButton"

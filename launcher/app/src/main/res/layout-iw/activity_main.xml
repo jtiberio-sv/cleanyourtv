@@ -344,6 +344,15 @@
                     android:drawableStart="@drawable/ic_settings"
                     android:nextFocusDown="@+id/grid" />
 
+                <!-- wallpaper_view_button: mirrored order, so it sits next to Settings here too. -->
+                <TextView
+                    android:id="@+id/btnViewMode"
+                    style="@style/TopButtonIcon"
+                    android:visibility="gone"
+                    android:contentDescription="@string/view_wallpaper"
+                    android:drawableStart="@drawable/ic_visibility_off"
+                    android:nextFocusDown="@+id/grid" />
+
                 <TextView
                     android:id="@+id/btnLibraryTop"
                     style="@style/TopButtonIcon"

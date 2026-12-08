@@ -186,6 +186,8 @@ final class Config {
     final int wallpaperDim;
     /** wallpaper.mp4 played in a loop behind Home (theme wallpaper_video), or null for the pictures. */
     File wallpaperVideo;
+    /** Top-bar eye button that fades the clock and the apps out to look at the wallpaper (theme wallpaper_view_button). */
+    boolean wallpaperViewButton;
     /** The dock band's opacity in percent (config.json dock_opacity, 30-100): below 100 the wallpaper shows through. */
     final int dockOpacity;
     /**
@@ -666,6 +668,7 @@ final class Config {
         File video = dir != null ? new File(dir, WallpaperVideo.FILE_NAME) : null;
         boolean videoOn = json != null && bool(json, "wallpaper_video", false) && wallpaperEnabled;
         config.wallpaperVideo = videoOn && video.isFile() && video.length() > 0 ? video : null;
+        config.wallpaperViewButton = json != null && bool(json, "wallpaper_view_button", false);
         return config;
     }
 

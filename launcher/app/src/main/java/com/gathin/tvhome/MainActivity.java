@@ -731,6 +731,9 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             libraryFromTopBar = true;   // closing it goes back to this button, not to the pill after the last row
         });
         btnLibraryTop.setVisibility(cfg.libraryButton && cfg.appLibrary ? View.VISIBLE : View.GONE);
+        btnViewMode = findViewById(R.id.btnViewMode);
+        btnViewMode.setVisibility(cfg.wallpaperViewButton ? View.VISIBLE : View.GONE);
+        btnViewMode.setOnClickListener(v -> setViewMode(!viewMode));
         addTopBarApps(cfg.topBarApps, cfg.launchActions);
         iconOnlyButtons = cfg.iconOnlyButtons;
         topMenu = cfg.topMenu;
@@ -779,6 +782,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             if (event.getAction() != KeyEvent.ACTION_DOWN) return false;
             if (keyCode == KeyEvent.KEYCODE_DPAD_UP) return true;
             if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
+                if (viewMode) return true;   // the apps are hidden: nothing below to reach
                 // Back to the dock tile Up came from, not wherever the focus finder lands.
                 focusTile(singleRow ? lastFocused : lastFocused % COLUMNS);
                 return true;
@@ -795,9 +799,10 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         btnSettings.setOnKeyListener(pillKeys);
         btnReorder.setOnKeyListener(pillKeys);
         btnLibraryTop.setOnKeyListener(pillKeys);
+        btnViewMode.setOnKeyListener(pillKeys);
         for (View button : topAppButtons) button.setOnKeyListener(pillKeys);
         if (advancedEffects) {
-            List<View> pills = new ArrayList<>(Arrays.asList(btnInputs, btnWifi, btnVpn, btnReorder, btnLibraryTop, btnSettings));
+            List<View> pills = new ArrayList<>(Arrays.asList(btnInputs, btnWifi, btnVpn, btnReorder, btnLibraryTop, btnViewMode, btnSettings));
             pills.addAll(topAppButtons);
             for (View button : pills) {
                 button.setOnFocusChangeListener((view, focused) -> view.animate()
@@ -1580,7 +1585,32 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
 
     @Override
     public void onBackPressed() {
-        // Home screen: Back goes nowhere.
+        // Home screen: Back goes nowhere, except out of the wallpaper view.
+        if (viewMode) setViewMode(false);
+    }
+
+    // ---- wallpaper view (wallpaper_view_button) ------------------------------------------------------
+
+    /** The clock and the apps are faded out so only the wallpaper and the top buttons show. */
+    private boolean viewMode;
+    private TextView btnViewMode;
+
+    /**
+     * Fades the clock block, the stats line, the grid and the glass highlight out (or back in). Only alpha changes, so
+     * the header keeps its height and the top buttons stay put; the grid's tiles can't take focus while hidden.
+     */
+    private void setViewMode(boolean on) {
+        viewMode = on;
+        long ms = reducedMotion ? Motion.REDUCED_MS : 260;
+        View[] parts = {clockBlock, stats, (View) grid.getParent(), findViewById(R.id.glass)};
+        for (View part : parts) {
+            if (part == null) continue;
+            part.animate().cancel();
+            part.animate().alpha(on ? 0f : 1f).setDuration(ms).start();
+        }
+        grid.setDescendantFocusability(on ? ViewGroup.FOCUS_BLOCK_DESCENDANTS : ViewGroup.FOCUS_AFTER_DESCENDANTS);
+        btnViewMode.setCompoundDrawablesRelativeWithIntrinsicBounds(on ? R.drawable.ic_visibility : R.drawable.ic_visibility_off, 0, 0, 0);
+        btnViewMode.requestFocus();
     }
 
     // ---- glass highlight -------------------------------------------------------------------------
