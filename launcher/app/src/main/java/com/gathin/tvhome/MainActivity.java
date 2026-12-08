@@ -780,11 +780,18 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         boolean rtlMenuBar = getResources().getBoolean(R.bool.rtl_menu_bar);
         View.OnKeyListener pillKeys = (v, keyCode, event) -> {
             if (event.getAction() != KeyEvent.ACTION_DOWN) return false;
-            if (keyCode == KeyEvent.KEYCODE_DPAD_UP) return true;
-            if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
+            // nave_buttons: the bar is drawn as keys under the apps, so Up and Down trade places.
+            if (keyCode == (naveButtons ? KeyEvent.KEYCODE_DPAD_DOWN : KeyEvent.KEYCODE_DPAD_UP)) return true;
+            if (keyCode == (naveButtons ? KeyEvent.KEYCODE_DPAD_UP : KeyEvent.KEYCODE_DPAD_DOWN)) {
                 if (viewMode) return true;   // the apps are hidden: nothing below to reach
-                // Back to the dock tile Up came from, not wherever the focus finder lands.
-                focusTile(singleRow ? lastFocused : lastFocused % COLUMNS);
+                if (naveButtons) lastKey = v;
+                // Keys: back to the library button, the row right above them, when there is one.
+                if (naveButtons && adapter.isLibraryAt(adapter.appCount())) {
+                    focusLibrary();
+                    return true;
+                }
+                // Back to the dock tile Up came from, not wherever the focus finder lands (keys: the tile Down left).
+                focusTile(singleRow || naveButtons ? lastFocused : lastFocused % COLUMNS);
                 return true;
             }
             int firstButton = btnInputs.getVisibility() == View.VISIBLE ? R.id.btnInputs : firstTopButton().getId();
@@ -2273,8 +2280,12 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         if (singleRow) {
             // One row: Up leaves for the top bar, Down has nowhere to go, and Left/Right walk the whole row,
             // stopping at its two ends (the default focus search scrolls the row to the next tile).
-            if (keyCode == KeyEvent.KEYCODE_DPAD_UP) return false;
-            if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) return true;
+            if (keyCode == KeyEvent.KEYCODE_DPAD_UP) return naveButtons;   // nave_buttons: the bar is below
+            if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
+                if (adapter.isLibraryAt(count)) focusLibrary();
+                else if (naveButtons) focusKeys();
+                return true;
+            }
             boolean forward = rtlAppGrid ? keyCode == KeyEvent.KEYCODE_DPAD_LEFT : keyCode == KeyEvent.KEYCODE_DPAD_RIGHT;
             int last = adapter.focusablePosition(count - 1);
             if (forward && position >= last) {
@@ -2297,12 +2308,13 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
                     rtlAppGrid, keyCode == KeyEvent.KEYCODE_DPAD_LEFT);
         }
         if (keyCode == KeyEvent.KEYCODE_DPAD_UP) {
-            if (position < COLUMNS) return false;          // dock row: let focus move to the top bar
+            if (position < COLUMNS) return naveButtons;    // dock row: let focus move to the top bar (nave_buttons: below)
             target = position - COLUMNS;
         } else {
             int lastRowStart = ((count - 1) / COLUMNS) * COLUMNS;
             if (position >= lastRowStart) {
                 if (adapter.isLibraryAt(count)) focusLibrary();
+                else if (naveButtons) focusKeys();
                 return true;
             }
             target = Math.min(position + COLUMNS, count - 1);
@@ -2401,6 +2413,31 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         int lastRow = ((adapter.appCount() - 1) / COLUMNS) * COLUMNS;
         focusTile(Math.min(lastRow + lastFocused % COLUMNS, adapter.appCount() - 1));
     }
+
+    @Override public boolean onLibraryDown() {
+        return naveButtons && focusKeys();
+    }
+
+    /** nave_buttons: focuses the key Up last left from, or the middle key, on the way down from the apps. */
+    private boolean focusKeys() {
+        View target = lastKey != null && lastKey.getVisibility() == View.VISIBLE ? lastKey : null;
+        if (target == null) {
+            ViewGroup bar = findViewById(R.id.topButtons);
+            List<View> keys = new ArrayList<>();
+            for (int i = 0; i < bar.getChildCount(); i++) {
+                View key = bar.getChildAt(i);
+                if (key.getVisibility() == View.VISIBLE && key.isFocusable()) keys.add(key);
+            }
+            if (keys.isEmpty()) return false;
+            target = keys.get((keys.size() - 1) / 2);
+        }
+        if (!target.requestFocus()) return false;
+        grid.playSoundEffect(SoundEffectConstants.NAVIGATION_DOWN);
+        return true;
+    }
+
+    /** nave_buttons: the key that had focus when Up left the keys, where Down from the apps lands again. */
+    private View lastKey;
 
     private void focusLibrary() {
         cancelPendingFocusScroll();
