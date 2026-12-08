@@ -7,6 +7,7 @@ import java.util.Locale;
 
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 public class NaveScreensTest {
@@ -89,7 +90,7 @@ public class NaveScreensTest {
         assertEquals(0, NaveLogo.amount(start + NaveLogo.FOR_MS), 0f);
         assertEquals(0, NaveLogo.amount(start + 60_000), 0f);
         assertEquals(15_000, NaveLogo.FOR_MS);
-        assertEquals(120_000, NaveLogo.EVERY_MS);
+        assertEquals(60_000, NaveLogo.EVERY_MS);
     }
 
     @Test public void logoWakesOnlyForItsFades() {
@@ -156,5 +157,37 @@ public class NaveScreensTest {
         assertEquals(4, groups[4].length);
         assertEquals(4, groups[5].length);
         for (NavePanel.Light visor : groups[5]) assertEquals(NavePanel.KICK, visor.level);
+    }
+
+    @Test public void silenceHasNoBass() {
+        byte[] wave = new byte[1024];
+        java.util.Arrays.fill(wave, (byte) 128);
+        assertTrue(NowPlaying.bassDb(wave, 44_100) < 0);
+    }
+
+    @Test public void theBassOutweighsTheTrebleAtTheSameLevel() {
+        byte[] low = new byte[1024], high = new byte[1024];
+        for (int i = 0; i < 1024; i++) {
+            low[i] = (byte) (128 + Math.round(100 * Math.sin(2 * Math.PI * 60 * i / 44_100.0)));
+            high[i] = (byte) (128 + Math.round(100 * Math.sin(2 * Math.PI * 4_000 * i / 44_100.0)));
+        }
+        assertTrue(NowPlaying.bassDb(low, 44_100) > NowPlaying.bassDb(high, 44_100) + 20);
+    }
+
+    @Test public void aKickIsABassJumpOncePerBeat() {
+        NaveScreens.MusicScreen.Kick kick = new NaveScreens.MusicScreen.Kick();
+        int hits = 0;
+        // 124 BPM, captures every 50 ms: the bass rests at 25 dB and jumps to 31 dB on the beat, for three captures.
+        for (int i = 0; i < 200; i++) {
+            long ms = i * 50L;
+            boolean beat = ms % 484 < 150;
+            if (kick.hit(beat ? 31 : 25, ms)) hits++;
+        }
+        assertTrue("hits " + hits, hits >= 19 && hits <= 21);
+    }
+
+    @Test public void aSteadyBassHasNoKick() {
+        NaveScreens.MusicScreen.Kick kick = new NaveScreens.MusicScreen.Kick();
+        for (int i = 0; i < 100; i++) assertFalse(kick.hit(30, i * 50L));
     }
 }

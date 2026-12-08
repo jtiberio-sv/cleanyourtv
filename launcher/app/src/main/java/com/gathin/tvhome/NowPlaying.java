@@ -11,6 +11,7 @@ import android.media.session.MediaSessionManager;
 import android.media.session.PlaybackState;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.util.Log;
 
 import java.util.ArrayList;
@@ -36,6 +37,9 @@ final class NowPlaying implements MediaSessionManager.OnActiveSessionsChangedLis
         void showTrack(String title, String artist, boolean playing);
 
         void showLevels(float[] levels);
+
+        /** The bass of the latest capture, in dB on the waveform's 8-bit scale (see bassDb). */
+        void showBass(float db, long ms);
 
         void stopped();
     }
@@ -154,6 +158,8 @@ final class NowPlaying implements MediaSessionManager.OnActiveSessionsChangedLis
             next.setDataCaptureListener(new Visualizer.OnDataCaptureListener() {
                 @Override
                 public void onWaveFormDataCapture(Visualizer v, byte[] waveform, int samplingRate) {
+                    if (visualizer != v) return;
+                    display.showBass(bassDb(waveform, samplingRate / 1000f), SystemClock.uptimeMillis());
                 }
 
                 @Override
@@ -162,7 +168,7 @@ final class NowPlaying implements MediaSessionManager.OnActiveSessionsChangedLis
                     ceiling = bands(fft, samplingRate / 1000f, levels, ceiling);
                     display.showLevels(levels);
                 }
-            }, rate, false, true);
+            }, rate, true, true);
             next.setEnabled(true);
             visualizer = next;
         } catch (RuntimeException unavailable) {
@@ -180,6 +186,29 @@ final class NowPlaying implements MediaSessionManager.OnActiveSessionsChangedLis
             // already gone
         }
         old.release();
+    }
+
+    /** Where the bass ends for the kick, in Hz: the kick drum's body, under the bass line's upper notes. */
+    private static final float KICK_HZ = 150;
+
+    /**
+     * The bass of a waveform capture (8-bit unsigned, 128 is silence), in dB: the mean square of the capture run twice
+     * through a one-pole low-pass at KICK_HZ. The kick is read here and not on the FFT because the Visualizer's 8-bit
+     * FFT overflows on the bass bins of loud music (it halves a value until it fits), so the low bars sit near full
+     * all the time and a kick shows no jump there.
+     */
+    static float bassDb(byte[] waveform, float sampleHz) {
+        if (waveform.length == 0 || sampleHz <= 0) return 0;
+        float a = (float) (1 - Math.exp(-2 * Math.PI * KICK_HZ / sampleHz));
+        float y1 = 0, y2 = 0;
+        double sum = 0;
+        for (byte b : waveform) {
+            float x = (b & 0xFF) - 128;
+            y1 += a * (x - y1);
+            y2 += a * (y1 - y2);
+            sum += y2 * y2;
+        }
+        return (float) (10 * Math.log10(sum / waveform.length + 1e-3));
     }
 
     /**

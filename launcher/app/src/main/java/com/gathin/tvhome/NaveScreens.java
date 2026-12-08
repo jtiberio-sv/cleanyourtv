@@ -29,7 +29,7 @@ import java.util.Locale;
  * session plays. Each screen is drawn in a flat box and mapped onto the glass with a perspective matrix, so the text
  * sits in the screen as if the cockpit drew it. The 18 LEDs above the windscreen, dark in the video, light up with
  * the same spectrum, mirrored as in the Ambient app: bass in the two middle LEDs, treble at the ends, with a kick on
- * the bass. Every two minutes the Tyber symbol takes the place of the clock for 15 s (NaveLogo), swelling on the kick
+ * the bass. Every minute the Tyber symbol takes the place of the clock for 15 s (NaveLogo), swelling on the kick
  * while music plays, and the cockpit's own lamps, strip and visors light with the music too (NavePanel). The clock
  * redraws once a minute; the right screen, the LEDs and the panel redraw at about 30 fps only while music plays and
  * Home is in front.
@@ -314,7 +314,7 @@ final class NaveScreens {
 
     /**
      * The left screen: the time, large, and the date under it. Redraws on the minute while Home is in front, and
-     * every two minutes gives way to the Tyber symbol for 15 s (NaveLogo).
+     * every minute gives way to the Tyber symbol for 15 s (NaveLogo).
      */
     @SuppressLint("ViewConstructor")   // built in code only
     private static final class ClockScreen extends Screen {
@@ -427,8 +427,10 @@ final class NaveScreens {
         private final Runnable frame = this::frame;
         private String titleText = "", artistText = "";
         private boolean playing;
-        /** The bass lately, and the kick: 1 when the bass jumps above it, then fading. */
-        private float bassAverage, kick;
+        /** Finds the kicks in the bass of the waveform captures. */
+        private final Kick kicks = new Kick();
+        /** The kick: 1 on a beat, then fading frame by frame. */
+        private float kick;
 
         MusicScreen(Context context, Typeface medium, Typeface regular) {
             super(context, RIGHT);
@@ -452,7 +454,7 @@ final class NaveScreens {
             if (!playing) {
                 java.util.Arrays.fill(target, 0);
                 java.util.Arrays.fill(shown, 0);
-                bassAverage = 0;
+                kicks.reset();
                 kick = 0;
                 removeCallbacks(frame);
             } else if (!was) {
@@ -467,6 +469,11 @@ final class NaveScreens {
         }
 
         @Override
+        public void showBass(float db, long ms) {
+            if (playing && kicks.hit(db, ms)) kick = 1;
+        }
+
+        @Override
         public void stopped() {
             removeCallbacks(frame);
         }
@@ -478,10 +485,8 @@ final class NaveScreens {
             for (int i = 0; i < BARS; i++) {
                 shown[i] = target[i] > shown[i] ? target[i] : shown[i] * 0.82f + target[i] * 0.18f;
             }
-            float bass = Math.max(target[0], Math.max(target[1], target[2]));
-            kick = bass - bassAverage > 0.25f ? 1 : kick * 0.8f;
-            bassAverage = bassAverage * 0.9f + bass * 0.1f;
             invalidateFollowers(false);
+            kick *= 0.8f;
             postDelayed(frame, FRAME_MS);
         }
 
@@ -504,8 +509,9 @@ final class NaveScreens {
                 case NavePanel.KICK:
                     return kick;
                 case NavePanel.BASS:
-                    return (float) Math.pow(Math.max(shown[0], Math.max(shown[1], shown[2])), 1.5) * 0.9f
-                            + 0.5f * kick;
+                    // The low bars sit near full on loud music (see NowPlaying.bassDb), so the strip rests dim
+                    // and flares with the kick.
+                    return 0.25f + 0.9f * kick;
                 case NavePanel.ALL: {
                     float sum = 0;
                     for (float bar : shown) sum += bar;
@@ -518,6 +524,33 @@ final class NaveScreens {
 
         boolean playing() {
             return playing;
+        }
+
+        /**
+         * A kick is the bass of a capture jumping KICK_DB over its recent average and over the capture before it, at
+         * most one each MIN_GAP_MS (a kick's tail spans two or three captures). Tried on a 124 BPM track decoded as the
+         * Visualizer gives it: one hit on each beat, where the FFT's low bars caught one beat in six.
+         */
+        static final class Kick {
+            static final float KICK_DB = 2.5f, RISE_DB = 1, QUIET_DB = 12, AVERAGE = 0.08f;
+            static final long MIN_GAP_MS = 180;
+            private float average = Float.NaN, last;
+            private long lastHit = Long.MIN_VALUE / 2;
+
+            boolean hit(float db, long ms) {
+                if (Float.isNaN(average)) average = last = db;
+                boolean hit = db > QUIET_DB && db - average > KICK_DB && db - last > RISE_DB
+                        && ms - lastHit >= MIN_GAP_MS;
+                if (hit) lastHit = ms;
+                average += (db - average) * AVERAGE;
+                last = db;
+                return hit;
+            }
+
+            void reset() {
+                average = Float.NaN;
+                lastHit = Long.MIN_VALUE / 2;
+            }
         }
 
         /** The loudest bar of band (0-3) of the spectrum, bass to treble, the bars split as evenly as they go. */

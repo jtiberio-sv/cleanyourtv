@@ -21,12 +21,10 @@ public class NaveButtonsTest {
         assertTrue(NaveButtons.slot(2)[0] + NaveButtons.halfWidth() < NaveScreens.VIDEO_W - 60);
     }
 
-    @Test public void squashTurnsTheRoundFaceIntoTheLensEllipse() {
-        float[] full = NaveButtons.squash(32, 1);
-        assertEquals(NaveButtons.A / NaveButtons.B, full[0] / full[1], 0.001f);
-        assertEquals(NaveButtons.A, 32 * full[0], 0.001f);
+    @Test public void scaleBringsTheFaceToTheLensSize() {
+        float full = NaveButtons.scale(32, 1);
+        assertEquals(NaveButtons.R, 32 * full, 0.001f);
         // On a 1280x720 Home the video is drawn at 2/3, and so are the lenses.
-        float[] small = NaveButtons.squash(32, 2f / 3);
-        assertEquals(full[0] * 2 / 3, small[0], 0.001f);
+        assertEquals(full * 2 / 3, NaveButtons.scale(32, 2f / 3), 0.001f);
     }
 }

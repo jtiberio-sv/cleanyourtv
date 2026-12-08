@@ -28,10 +28,10 @@ final class NaveLogo {
     static final float X0 = 23, Y0 = 22, X1 = 470, Y1 = 418;
     /** Width over height of the symbol itself. */
     static final float ASPECT = (X1 - X0) / (Y1 - Y0);
-    /** Every two minutes, for 15 s, from half past the minute so the clock is not hidden as it turns. */
-    static final long EVERY_MS = 120_000, FOR_MS = 15_000, FADE_MS = 800, AT_MS = 30_000;
+    /** Every minute, for 15 s, from half past the minute so the clock is not hidden as it turns. */
+    static final long EVERY_MS = 60_000, FOR_MS = 15_000, FADE_MS = 800, AT_MS = 30_000;
     /** The symbol's height in the flat box, and how much it swells on a kick. */
-    static final float HEIGHT = 0.8f, PULSE = 0.06f;
+    static final float HEIGHT = 0.8f, PULSE = 0.1f;
     private static final float GLOW = 12, PULSE_GLOW = 22;
     /** The chest's gradient, top left to bottom right: cyan, blue, violet, magenta, pink, orange, yellow. */
     private static final int[] COLORS = {

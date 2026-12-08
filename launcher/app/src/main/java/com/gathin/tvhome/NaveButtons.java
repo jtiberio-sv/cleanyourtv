@@ -17,9 +17,9 @@ import android.widget.TextView;
 /**
  * Theme key nave_buttons, for the Nave wallpaper: the top-bar buttons (volume, eye, gear) become three more lenses at
  * the right end of the LED row above the windscreen, instead of white pills floating over the window frame. Each
- * button is drawn face-on as a round lens (metal rim, dark glass, cyan icon) and the view itself is then squashed and
- * turned onto the same ellipse the lenses at that end of the row show, 34° up to the right, so the buttons follow the
- * wall's curve like the lenses next to them. Focus lights the rim and a cyan halo instead of the white pill.
+ * button is a round lens (metal rim, dark glass, cyan icon) seen straight on, upright: the lenses at that end of the
+ * row lean 34° with the wall's curve, but tilted buttons with tilted icons read as crooked, so they keep the lenses'
+ * centre line, pitch and size and stand level. Focus lights the rim and a cyan halo instead of the white pill.
  *
  * <p>Only the drawing and the place on screen change: the buttons stay in the top bar's layout, so the focus order,
  * the keys and the menus anchored to them work as before.
@@ -27,10 +27,10 @@ import android.widget.TextView;
 final class NaveButtons {
     /**
      * The lens at the right end of the row (the 18th), measured on a frame of the 1920x1080 video: an ellipse of
-     * 33 x 22.5 px semi-axes centred at y 37.5, its long axis 34° up to the right. The buttons are a touch larger,
-     * since they carry an icon.
+     * 33 x 22.5 px semi-axes centred at y 37.5, leaning 34°, about 63 x 54 px on screen. A button is a circle of about
+     * that size, in video pixels.
      */
-    static final float A = 34, B = 23, ANGLE = -34, Y = 37.5f;
+    static final float R = 29, Y = 37.5f;
     /** The row's own spacing, so the buttons read as the next lenses. */
     static final float PITCH = (NaveScreens.LED_X1 - NaveScreens.LED_X0) / (NaveScreens.LEDS - 1);
     /** The round face's radius and the icon's size before the squash, in dp; the view is 42dp, room for the halo. */
@@ -49,18 +49,14 @@ final class NaveButtons {
         return new float[]{NaveScreens.LED_X1 + PITCH * (index + 1), Y};
     }
 
-    /** Half the width the tilted ellipse takes on screen, in video pixels. */
+    /** Half the width a button takes on screen, in video pixels. */
     static float halfWidth() {
-        double t = Math.toRadians(ANGLE);
-        return (float) Math.sqrt(A * A * Math.cos(t) * Math.cos(t) + B * B * Math.sin(t) * Math.sin(t));
+        return R;
     }
 
-    /**
-     * The view's {scaleX, scaleY} that turn a round face of {@code facePx} into the lens ellipse, with the video drawn
-     * at {@code videoScale} on Home.
-     */
-    static float[] squash(float facePx, float videoScale) {
-        return new float[]{A * videoScale / facePx, B * videoScale / facePx};
+    /** The view's scale that brings a round face of {@code facePx} to R, with the video drawn at {@code videoScale}. */
+    static float scale(float facePx, float videoScale) {
+        return R * videoScale / facePx;
     }
 
     /**
@@ -76,13 +72,12 @@ final class NaveButtons {
             button.setBackground(new Face(facePx));
             fitIcon(button, density);
             button.setOnFocusChangeListener((v, focused) -> {
-                float[] base = squash(facePx, root.getWidth() > 0 ? videoScale(root) : 1f);
-                float k = focused ? FOCUS_SCALE : 1f;
+                float k = scale(facePx, root.getWidth() > 0 ? videoScale(root) : 1f) * (focused ? FOCUS_SCALE : 1f);
                 v.animate().cancel();
-                if (animate) v.animate().scaleX(base[0] * k).scaleY(base[1] * k).setDuration(focusMs).start();
+                if (animate) v.animate().scaleX(k).scaleY(k).setDuration(focusMs).start();
                 else {
-                    v.setScaleX(base[0] * k);
-                    v.setScaleY(base[1] * k);
+                    v.setScaleX(k);
+                    v.setScaleY(k);
                 }
             });
         }
@@ -119,7 +114,7 @@ final class NaveButtons {
         int[] rootAt = new int[2];
         bar.getLocationInWindow(barAt);
         root.getLocationInWindow(rootAt);
-        float[] base = squash(facePx, video[0]);
+        float base = scale(facePx, video[0]);
         int index = 0;
         for (int i = 0; i < bar.getChildCount(); i++) {
             View button = bar.getChildAt(i);
@@ -131,10 +126,10 @@ final class NaveButtons {
             float laidY = barAt[1] - rootAt[1] + button.getTop() + button.getHeight() / 2f;
             button.setTranslationX(x - laidX);
             button.setTranslationY(y - laidY);
-            button.setRotation(ANGLE);
-            float k = button.isFocused() ? FOCUS_SCALE : 1f;
-            button.setScaleX(base[0] * k);
-            button.setScaleY(base[1] * k);
+            button.setRotation(0);
+            float k = base * (button.isFocused() ? FOCUS_SCALE : 1f);
+            button.setScaleX(k);
+            button.setScaleY(k);
         }
     }
 
