@@ -79,4 +79,82 @@ public class NaveScreensTest {
         assertTrue(area[3] < 120);
         assertTrue(area[0] > 250 && area[2] < 1670);
     }
+
+    @Test public void logoShowsFifteenSecondsEveryTwoMinutesWithFades() {
+        long start = NaveLogo.AT_MS + 10 * NaveLogo.EVERY_MS;
+        assertEquals(0, NaveLogo.amount(start - 1), 0f);
+        assertEquals(0, NaveLogo.amount(start), 0f);
+        assertEquals(0.5f, NaveLogo.amount(start + NaveLogo.FADE_MS / 2), 0.001f);
+        assertEquals(1, NaveLogo.amount(start + 5_000), 0f);
+        assertEquals(0, NaveLogo.amount(start + NaveLogo.FOR_MS), 0f);
+        assertEquals(0, NaveLogo.amount(start + 60_000), 0f);
+        assertEquals(15_000, NaveLogo.FOR_MS);
+        assertEquals(120_000, NaveLogo.EVERY_MS);
+    }
+
+    @Test public void logoWakesOnlyForItsFades() {
+        long start = NaveLogo.AT_MS + 3 * NaveLogo.EVERY_MS;
+        assertEquals(33, NaveLogo.nextChangeIn(start + 100, 33));
+        assertEquals(NaveLogo.FOR_MS - NaveLogo.FADE_MS - 2_000, NaveLogo.nextChangeIn(start + 2_000, 33));
+        assertEquals(33, NaveLogo.nextChangeIn(start + NaveLogo.FOR_MS - 100, 33));
+        assertEquals(NaveLogo.EVERY_MS - 20_000, NaveLogo.nextChangeIn(start + 20_000, 33));
+    }
+
+    @Test public void flatBoxCornersLandOnTheGlassCorners() {
+        float[] g = NaveScreens.LEFT;
+        assertArrayEquals(new float[]{g[0], g[1]}, NaveLogo.onGlass(g, 0, 0), 0.01f);
+        assertArrayEquals(new float[]{g[2], g[3]}, NaveLogo.onGlass(g, 1, 0), 0.01f);
+        assertArrayEquals(new float[]{g[4], g[5]}, NaveLogo.onGlass(g, 1, 1), 0.01f);
+        assertArrayEquals(new float[]{g[6], g[7]}, NaveLogo.onGlass(g, 0, 1), 0.01f);
+    }
+
+    @Test public void logoIsWidenedSoTheLeftScreenDoesNotStretchIt() {
+        // Measured on the video frame: across the left glass a flat unit is 0.494 px, down it 0.568 px.
+        float factor = NaveLogo.widthFactor(NaveScreens.LEFT, NaveScreens.FLAT_W, NaveScreens.FLAT_H);
+        assertEquals(1.15f, factor, 0.01f);
+        float h = NaveScreens.FLAT_H * NaveLogo.HEIGHT * (1 + NaveLogo.PULSE);
+        assertTrue(h < NaveScreens.FLAT_H);
+        assertTrue(h * NaveLogo.ASPECT * factor < NaveScreens.FLAT_W);
+    }
+
+    @Test public void logoIsTheChestVersionWithTheTriangle() {
+        assertEquals(4, NaveLogo.PIECES.length);
+        assertEquals(6, NaveLogo.PIECES[1].length);
+        assertEquals(1.129f, NaveLogo.ASPECT, 0.001f);
+    }
+
+    @Test public void facetsFacingDownRightAreLit() {
+        // An edge on the right of a piece (normal pointing right) is lit; on the left, in shadow.
+        assertTrue(NaveLogo.facetLight(10, 0, 10, 10, 5, 5) > 0);
+        assertTrue(NaveLogo.facetLight(0, 10, 0, 0, 5, 5) < 0);
+    }
+
+    @Test public void spectrumSplitsIntoFourBandsBassFirst() {
+        float[] bars = new float[NaveScreens.MusicScreen.BARS];
+        bars[0] = 0.9f;
+        bars[17] = 0.4f;
+        assertEquals(0.9f, NaveScreens.MusicScreen.bandLevel(bars, 0), 0f);
+        assertEquals(0, NaveScreens.MusicScreen.bandLevel(bars, 1), 0f);
+        assertEquals(0, NaveScreens.MusicScreen.bandLevel(bars, 2), 0f);
+        assertEquals(0.4f, NaveScreens.MusicScreen.bandLevel(bars, 3), 0f);
+    }
+
+    @Test public void panelLightsStayOnTheFrameAndSymmetric() {
+        NavePanel.Light[][] groups = NavePanel.groups();
+        assertEquals(6, groups.length);
+        for (NavePanel.Light[] group : groups) {
+            float[] area = NavePanel.area(group, 1920, 1080);
+            assertTrue(area[1] > 680);
+            assertTrue(area[0] > -60 && area[2] < 1980);
+        }
+        // the two square lamps and the two halves of the strip mirror each other around the middle
+        for (int g = 0; g < 4; g += 2) {
+            float[] left = NavePanel.area(groups[g], 1920, 1080), right = NavePanel.area(groups[g + 1], 1920, 1080);
+            assertEquals(1920 - left[0], right[2], 1.01f);
+            assertEquals(left[1], right[1], 1.01f);
+        }
+        assertEquals(4, groups[4].length);
+        assertEquals(4, groups[5].length);
+        for (NavePanel.Light visor : groups[5]) assertEquals(NavePanel.KICK, visor.level);
+    }
 }

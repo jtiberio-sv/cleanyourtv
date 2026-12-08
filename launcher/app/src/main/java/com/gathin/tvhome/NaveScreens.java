@@ -29,8 +29,10 @@ import java.util.Locale;
  * session plays. Each screen is drawn in a flat box and mapped onto the glass with a perspective matrix, so the text
  * sits in the screen as if the cockpit drew it. The 18 LEDs above the windscreen, dark in the video, light up with
  * the same spectrum, mirrored as in the Ambient app: bass in the two middle LEDs, treble at the ends, with a kick on
- * the bass. The clock redraws once a minute; the right screen and the LEDs redraw at about 30 fps only while music
- * plays and Home is in front.
+ * the bass. Every two minutes the Tyber symbol takes the place of the clock for 15 s (NaveLogo), swelling on the kick
+ * while music plays, and the cockpit's own lamps, strip and visors light with the music too (NavePanel). The clock
+ * redraws once a minute; the right screen, the LEDs and the panel redraw at about 30 fps only while music plays and
+ * Home is in front.
  *
  * <p>Cheap per frame on purpose: text (with its glow) is drawn once into a small bitmap when it changes, and only
  * that bitmap goes through the perspective each frame, since blurred text in perspective is rasterised on the CPU
@@ -59,7 +61,7 @@ final class NaveScreens {
 
     private final ClockScreen clock;
     private final MusicScreen music;
-    private final LedRow leds;
+    private final Layer[] layers;
     private final NowPlaying nowPlaying;
     private boolean started;
 
@@ -67,10 +69,21 @@ final class NaveScreens {
         Typeface medium = font(context, R.font.outfit_medium);
         Typeface regular = font(context, R.font.outfit_regular);
         clock = new ClockScreen(context, medium, regular);
-        leds = new LedRow(context);
-        music = new MusicScreen(context, medium, regular, leds);
+        LedRow leds = new LedRow(context);
+        music = new MusicScreen(context, medium, regular);
         leds.music = music;
-        Layer[] layers = {clock, music, leds};
+        clock.music = music;
+        NavePanel.Light[][] groups = NavePanel.groups();
+        layers = new Layer[3 + groups.length];
+        layers[0] = clock;
+        layers[1] = music;
+        layers[2] = leds;
+        for (int g = 0; g < groups.length; g++) {
+            NavePanel.Glow glow = new NavePanel.Glow(context, groups[g]);
+            glow.music = music;
+            layers[3 + g] = glow;
+        }
+        music.followers = layers;
         for (int i = 0; i < layers.length; i++) root.addView(layers[i], index + i, new FrameLayout.LayoutParams(0, 0));
         // Each layer covers only its own rectangle of Home, worked out from Home's size.
         root.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
@@ -100,9 +113,7 @@ final class NaveScreens {
 
     void hide() {
         stop();
-        clock.setVisibility(View.GONE);
-        music.setVisibility(View.GONE);
-        leds.setVisibility(View.GONE);
+        for (Layer layer : layers) layer.setVisibility(View.GONE);
     }
 
     private static Typeface font(Context context, int id) {
@@ -173,7 +184,7 @@ final class NaveScreens {
      * the canvas by its own position.
      */
     @SuppressLint("ViewConstructor")   // built in code only
-    private abstract static class Layer extends View {
+    abstract static class Layer extends View {
         private int homeW, homeH;
         private float left, top;
 
@@ -218,6 +229,11 @@ final class NaveScreens {
         }
 
         abstract void drawHome(Canvas canvas);
+
+        /** Whether a music frame should redraw this layer now. */
+        boolean followsMusic() {
+            return true;
+        }
     }
 
     /**
@@ -259,6 +275,11 @@ final class NaveScreens {
             invalidate();
         }
 
+        /** How opaque the text is, 0-255. */
+        int textAlpha() {
+            return 255;
+        }
+
         /** Draws the text of the flat box; false when there is none. */
         abstract boolean drawText(Canvas canvas);
 
@@ -270,7 +291,11 @@ final class NaveScreens {
         final void drawHome(Canvas canvas) {
             int save = canvas.save();
             canvas.concat(matrix);
-            if (hasText) canvas.drawBitmap(textBitmap, 0, 0, bitmapPaint);
+            int alpha = textAlpha();
+            if (hasText && alpha > 0) {
+                bitmapPaint.setAlpha(alpha);
+                canvas.drawBitmap(textBitmap, 0, 0, bitmapPaint);
+            }
             drawLive(canvas);
             canvas.restoreToCount(save);
         }
@@ -287,25 +312,77 @@ final class NaveScreens {
         }
     }
 
-    /** The left screen: the time, large, and the date under it. Redraws on the minute while Home is in front. */
+    /**
+     * The left screen: the time, large, and the date under it. Redraws on the minute while Home is in front, and
+     * every two minutes gives way to the Tyber symbol for 15 s (NaveLogo).
+     */
     @SuppressLint("ViewConstructor")   // built in code only
     private static final class ClockScreen extends Screen {
         private final TextPaint time, date;
         private final Runnable tick = this::tick;
+        private final Runnable logoTick = this::logoTick;
+        private final Bitmap logo, logoPulse;
+        private final Paint logoPaint = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
         private String timeText = "", dateText = "";
+        /** How much the symbol shows, 0-1; the time fades by as much. */
+        private float logoAmount;
+        MusicScreen music;
 
         ClockScreen(Context context, Typeface medium, Typeface regular) {
             super(context, LEFT);
             time = text(medium, 150, CYAN);
             date = text(regular, 50, (CYAN & 0x00FFFFFF) | 0xD2000000);
+            Bitmap[] symbol = NaveLogo.render(FLAT_W, FLAT_H, NaveLogo.widthFactor(LEFT, FLAT_W, FLAT_H));
+            logo = symbol[0];
+            logoPulse = symbol[1];
         }
 
         void start() {
             tick();
+            logoTick();
         }
 
         void stop() {
             removeCallbacks(tick);
+            removeCallbacks(logoTick);
+        }
+
+        /** Follows the symbol's fades; while it shows in full, music frames redraw it for the kick. */
+        private void logoTick() {
+            removeCallbacks(logoTick);
+            long now = System.currentTimeMillis();
+            float next = NaveLogo.amount(now);
+            if (next != logoAmount) {
+                logoAmount = next;
+                invalidate();
+            }
+            postDelayed(logoTick, Math.max(1, NaveLogo.nextChangeIn(now, FRAME_MS)));
+        }
+
+        @Override
+        boolean followsMusic() {
+            return logoAmount > 0;
+        }
+
+        @Override
+        int textAlpha() {
+            return Math.round(255 * (1 - logoAmount));
+        }
+
+        @Override
+        void drawLive(Canvas canvas) {
+            if (logoAmount <= 0) return;
+            float kick = music != null && music.playing() ? music.kick() : 0;
+            int save = canvas.save();
+            float scale = 1 + NaveLogo.PULSE * kick;
+            canvas.scale(scale, scale, FLAT_W / 2, FLAT_H / 2);
+            logoPaint.setAlpha(Math.round(255 * logoAmount));
+            canvas.drawBitmap(logo, 0, 0, logoPaint);
+            if (kick > 0.02f) {
+                logoPaint.setAlpha(Math.round(255 * logoAmount * kick));
+                canvas.drawBitmap(logoPulse, 0, 0, logoPaint);
+            }
+            canvas.restoreToCount(save);
         }
 
         private void tick() {
@@ -339,6 +416,8 @@ final class NaveScreens {
      */
     @SuppressLint("ViewConstructor")   // built in code only
     static final class MusicScreen extends Screen implements NowPlaying.Display {
+        /** The layers a music frame redraws (this one among them), each when it follows the music. */
+        Layer[] followers = {};
         static final int BARS = 18;
         private static final float BAR_X0 = 40, BAR_X1 = FLAT_W - 40, BAR_BASE = 270, BAR_MAX = 140, BAR_GAP = 0.32f;
         private final TextPaint title, artist;
@@ -346,15 +425,13 @@ final class NaveScreens {
         private final float[] target = new float[BARS];
         private final float[] shown = new float[BARS];
         private final Runnable frame = this::frame;
-        private final LedRow leds;
         private String titleText = "", artistText = "";
         private boolean playing;
         /** The bass lately, and the kick: 1 when the bass jumps above it, then fading. */
         private float bassAverage, kick;
 
-        MusicScreen(Context context, Typeface medium, Typeface regular, LedRow leds) {
+        MusicScreen(Context context, Typeface medium, Typeface regular) {
             super(context, RIGHT);
-            this.leds = leds;
             title = text(medium, 52, CYAN);
             artist = text(regular, 38, 0xC8D9B8FF);
             bars.setShader(new LinearGradient(BAR_X0, 0, BAR_X1, 0,
@@ -381,8 +458,7 @@ final class NaveScreens {
             } else if (!was) {
                 frame();
             }
-            invalidate();
-            leds.invalidate();
+            invalidateFollowers(true);
         }
 
         @Override
@@ -405,13 +481,50 @@ final class NaveScreens {
             float bass = Math.max(target[0], Math.max(target[1], target[2]));
             kick = bass - bassAverage > 0.25f ? 1 : kick * 0.8f;
             bassAverage = bassAverage * 0.9f + bass * 0.1f;
-            invalidate();
-            leds.invalidate();
+            invalidateFollowers(false);
             postDelayed(frame, FRAME_MS);
+        }
+
+        /** Redraws this screen and the layers that follow the music (all of them when the music starts or stops). */
+        private void invalidateFollowers(boolean all) {
+            invalidate();
+            for (Layer layer : followers) {
+                if (layer != this && (all || layer.followsMusic())) layer.invalidate();
+            }
+        }
+
+        /** The kick, 1 on a beat then fading to 0. */
+        float kick() {
+            return kick;
+        }
+
+        /** How lit a panel light is (see NavePanel), 0 and up (past 1 it stays at full). */
+        float panelLevel(int level) {
+            switch (level) {
+                case NavePanel.KICK:
+                    return kick;
+                case NavePanel.BASS:
+                    return (float) Math.pow(Math.max(shown[0], Math.max(shown[1], shown[2])), 1.5) * 0.9f
+                            + 0.5f * kick;
+                case NavePanel.ALL: {
+                    float sum = 0;
+                    for (float bar : shown) sum += bar;
+                    return sum / BARS * 1.6f;
+                }
+                default:
+                    return (float) Math.pow(bandLevel(shown, level), 1.5) * 1.15f;
+            }
         }
 
         boolean playing() {
             return playing;
+        }
+
+        /** The loudest bar of band (0-3) of the spectrum, bass to treble, the bars split as evenly as they go. */
+        static float bandLevel(float[] bars, int band) {
+            float max = 0;
+            for (int i = band * bars.length / 4; i < (band + 1) * bars.length / 4; i++) max = Math.max(max, bars[i]);
+            return max;
         }
 
         /** How lit the LEDs of spectrum pair bar are, 0 and up (past 1 they stay at full). */
