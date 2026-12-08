@@ -15,12 +15,15 @@ import java.io.File;
  * Theme key wallpaper_video: files/wallpaper.mp4 plays muted and looping behind Home. It draws on a SurfaceView, so
  * the hardware decoder writes straight to a display layer and none of Home's views is redrawn per video frame.
  * The player only exists while Home is in front: leaving Home releases the decoder for the app being opened.
+ * With wallpaper_video_start the video starts at that second each time Home comes to the front (the Nave starts in
+ * the night, a minute before sunrise), and loops over the whole file from there.
  */
 final class WallpaperVideo implements SurfaceHolder.Callback {
     static final String FILE_NAME = "wallpaper.mp4";
     private static final String TAG = "TvHome.Video";
 
     private final File file;
+    private final int startMs;
     private final SurfaceView surface;
     private final View shade;
     /** Runs once if the file cannot be played, so the caller can show the pictures instead. */
@@ -30,8 +33,9 @@ final class WallpaperVideo implements SurfaceHolder.Callback {
     private boolean active;
     private boolean failed;
 
-    WallpaperVideo(Context context, FrameLayout root, File file, int dim, Runnable onFailure) {
+    WallpaperVideo(Context context, FrameLayout root, File file, int startSeconds, int dim, Runnable onFailure) {
         this.file = file;
+        this.startMs = startSeconds * 1000;
         this.onFailure = onFailure;
         surface = new SurfaceView(context);
         surface.setFocusable(false);
@@ -60,7 +64,7 @@ final class WallpaperVideo implements SurfaceHolder.Callback {
         return shade != null ? 2 : 1;
     }
 
-        void start() {
+    void start() {
         active = true;
         open();
     }
@@ -97,7 +101,16 @@ final class WallpaperVideo implements SurfaceHolder.Callback {
             next.setVolume(0f, 0f);
             next.setOnPreparedListener(prepared -> {
                 prepared.setVideoScalingMode(MediaPlayer.VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING);
-                prepared.start();
+                if (startMs > 0 && startMs < prepared.getDuration()) {
+                    // Start once the decoder is at the start point, so the first frame shown is that one.
+                    prepared.setOnSeekCompleteListener(sought -> {
+                        sought.setOnSeekCompleteListener(null);
+                        if (sought == player) sought.start();
+                    });
+                    prepared.seekTo(startMs, MediaPlayer.SEEK_CLOSEST_SYNC);
+                } else {
+                    prepared.start();
+                }
             });
             next.setOnErrorListener((failing, what, extra) -> {
                 Log.w(TAG, "Cannot play " + file.getName() + ": " + what + "/" + extra);

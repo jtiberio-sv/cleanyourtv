@@ -186,6 +186,8 @@ final class Config {
     final int wallpaperDim;
     /** wallpaper.mp4 played in a loop behind Home (theme wallpaper_video), or null for the pictures. */
     File wallpaperVideo;
+    /** Where the video starts each time Home comes to the front, in seconds (theme wallpaper_video_start). */
+    int wallpaperVideoStart;
     /** Top-bar eye button that fades the clock and the apps out to look at the wallpaper (theme wallpaper_view_button). */
     boolean wallpaperViewButton;
     /** The Nave video's side screens: clock on the left, what plays on the right (theme nave_screens, needs wallpaper_video). */
@@ -670,6 +672,7 @@ final class Config {
         File video = dir != null ? new File(dir, WallpaperVideo.FILE_NAME) : null;
         boolean videoOn = json != null && bool(json, "wallpaper_video", false) && wallpaperEnabled;
         config.wallpaperVideo = videoOn && video.isFile() && video.length() > 0 ? video : null;
+        config.wallpaperVideoStart = config.wallpaperVideo != null ? integer(json, "wallpaper_video_start", 0, 0, 86_400) : 0;
         config.wallpaperViewButton = json != null && bool(json, "wallpaper_view_button", false);
         config.naveScreens = config.wallpaperVideo != null && bool(json, "nave_screens", false);
         return config;

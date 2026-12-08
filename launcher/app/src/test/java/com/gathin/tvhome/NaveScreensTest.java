@@ -72,4 +72,11 @@ public class NaveScreensTest {
         assertEquals(0xFFEC4899, NaveScreens.LedRow.tyber(1));
         assertEquals(0xFF8B5CF6, NaveScreens.LedRow.tyber(0.5f));
     }
+
+    @Test public void ledLayerCoversOnlyTheTopStrip() {
+        float[] area = NaveScreens.ledArea(1920, 1080);
+        assertTrue(area[1] <= 36.5f - 15 * 0.88f);
+        assertTrue(area[3] < 120);
+        assertTrue(area[0] > 250 && area[2] < 1670);
+    }
 }

@@ -2,18 +2,21 @@ package com.gathin.tvhome;
 
 import android.annotation.SuppressLint;
 import android.content.Context;
+import android.graphics.Bitmap;
 import android.graphics.Canvas;
+import android.graphics.Color;
 import android.graphics.LinearGradient;
 import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.RadialGradient;
+import android.graphics.RectF;
 import android.graphics.Shader;
 import android.graphics.Typeface;
 import android.text.TextPaint;
 import android.text.TextUtils;
 import android.text.format.DateFormat;
+import android.view.Gravity;
 import android.view.View;
-import android.view.ViewGroup;
 import android.widget.FrameLayout;
 
 import java.time.LocalDateTime;
@@ -23,11 +26,16 @@ import java.util.Locale;
 /**
  * Theme key nave_screens, for the Nave video (wallpaper_video): the two side screens of the cockpit come alive. The
  * left one shows the time and the date, the right one what is playing (title, artist and the spectrum) while a media
- * session plays. Each screen is a view drawn in a flat box and mapped onto the glass with a perspective matrix, so
- * the text sits in the screen as if the cockpit drew it. The 18 LEDs above the windscreen, dark in the video, light
- * up with the same spectrum, mirrored as in the Ambient app: bass in the two middle LEDs, treble at the ends, with a
- * kick on the bass. The clock redraws once a minute; the right screen and the LEDs redraw at about 30 fps only while
- * music plays and Home is in front.
+ * session plays. Each screen is drawn in a flat box and mapped onto the glass with a perspective matrix, so the text
+ * sits in the screen as if the cockpit drew it. The 18 LEDs above the windscreen, dark in the video, light up with
+ * the same spectrum, mirrored as in the Ambient app: bass in the two middle LEDs, treble at the ends, with a kick on
+ * the bass. The clock redraws once a minute; the right screen and the LEDs redraw at about 30 fps only while music
+ * plays and Home is in front.
+ *
+ * <p>Cheap per frame on purpose: text (with its glow) is drawn once into a small bitmap when it changes, and only
+ * that bitmap goes through the perspective each frame, since blurred text in perspective is rasterised on the CPU
+ * every time. Each layer is laid out over just the rectangle it draws in, so a redraw damages that rectangle and not
+ * the whole of Home.
  */
 final class NaveScreens {
     /** The glass of each screen in the 1920x1080 video: top-left, top-right, bottom-right, bottom-left. */
@@ -42,6 +50,8 @@ final class NaveScreens {
      */
     static final int LEDS = 18;
     static final float LED_X0 = 362.5f, LED_X1 = 1556.5f, LED_Y = 36.5f, LED_R_MID = 15, LED_R_END = 19;
+    /** How far the halo of a LED reaches, in lens radii, and how much flatter than round the lenses look. */
+    static final float LED_HALO = 3, LED_SQUASH = 0.88f;
     /** The Tyber gradient the LEDs take, from the bass in the middle to the treble at the ends. */
     private static final int[] TYBER = {0xFF00D9FF, 0xFF3B82F6, 0xFF8B5CF6, 0xFFD946EF, 0xFFEC4899};
     private static final int CYAN = 0xFF8CEBFF;
@@ -49,6 +59,7 @@ final class NaveScreens {
 
     private final ClockScreen clock;
     private final MusicScreen music;
+    private final LedRow leds;
     private final NowPlaying nowPlaying;
     private boolean started;
 
@@ -56,13 +67,21 @@ final class NaveScreens {
         Typeface medium = font(context, R.font.outfit_medium);
         Typeface regular = font(context, R.font.outfit_regular);
         clock = new ClockScreen(context, medium, regular);
-        LedRow leds = new LedRow(context);
+        leds = new LedRow(context);
         music = new MusicScreen(context, medium, regular, leds);
         leds.music = music;
-        root.addView(clock, index, fill());
-        root.addView(music, index + 1, fill());
-        root.addView(leds, index + 2, fill());
+        Layer[] layers = {clock, music, leds};
+        for (int i = 0; i < layers.length; i++) root.addView(layers[i], index + i, new FrameLayout.LayoutParams(0, 0));
+        // Each layer covers only its own rectangle of Home, worked out from Home's size.
+        root.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+            if (r - l != or - ol || b - t != ob - ot) root.post(() -> placeAll(layers, r - l, b - t));
+        });
+        if (root.getWidth() > 0) root.post(() -> placeAll(layers, root.getWidth(), root.getHeight()));
         nowPlaying = new NowPlaying(context, music);
+    }
+
+    private static void placeAll(Layer[] layers, int width, int height) {
+        for (Layer layer : layers) layer.place(width, height);
     }
 
     void start() {
@@ -83,7 +102,7 @@ final class NaveScreens {
         stop();
         clock.setVisibility(View.GONE);
         music.setVisibility(View.GONE);
-        music.leds.setVisibility(View.GONE);
+        leds.setVisibility(View.GONE);
     }
 
     private static Typeface font(Context context, int id) {
@@ -94,8 +113,10 @@ final class NaveScreens {
         }
     }
 
-    private static FrameLayout.LayoutParams fill() {
-        return new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+    /** The scale and offset of the video on a view of width x height: {scale, dx, dy}. */
+    static float[] videoOnView(float width, float height) {
+        float scale = Math.max(width / VIDEO_W, height / VIDEO_H);
+        return new float[]{scale, (width - VIDEO_W * scale) / 2, (height - VIDEO_H * scale) / 2};
     }
 
     /**
@@ -103,12 +124,11 @@ final class NaveScreens {
      * and centred (MediaPlayer's VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING).
      */
     static float[] glassOnView(float[] glass, float width, float height) {
-        float scale = Math.max(width / VIDEO_W, height / VIDEO_H);
-        float dx = (width - VIDEO_W * scale) / 2, dy = (height - VIDEO_H * scale) / 2;
+        float[] v = videoOnView(width, height);
         float[] out = new float[8];
         for (int i = 0; i < 8; i += 2) {
-            out[i] = glass[i] * scale + dx;
-            out[i + 1] = glass[i + 1] * scale + dy;
+            out[i] = glass[i] * v[0] + v[1];
+            out[i + 1] = glass[i + 1] * v[0] + v[2];
         }
         return out;
     }
@@ -126,6 +146,21 @@ final class NaveScreens {
         return (int) Math.abs(i - (LEDS - 1) / 2f);
     }
 
+    /** The rectangle the LED row and its halos cover on a view of width x height: {left, top, right, bottom}. */
+    static float[] ledArea(float width, float height) {
+        float[] v = videoOnView(width, height);
+        float[] area = {Float.MAX_VALUE, Float.MAX_VALUE, -Float.MAX_VALUE, -Float.MAX_VALUE};
+        for (int i = 0; i < LEDS; i++) {
+            float[] led = led(i);
+            float x = led[0] * v[0] + v[1], y = led[1] * v[0] + v[2], reach = led[2] * v[0] * LED_HALO;
+            area[0] = Math.min(area[0], x - reach);
+            area[1] = Math.min(area[1], y - reach * LED_SQUASH);
+            area[2] = Math.max(area[2], x + reach);
+            area[3] = Math.max(area[3], y + reach * LED_SQUASH);
+        }
+        return area;
+    }
+
     /** "TER · 8 DEZ": weekday and month without the abbreviation dot, in capitals, in the TV's language. */
     static String dateLabel(LocalDateTime now, Locale locale) {
         String day = DateTimeFormatter.ofPattern("EEE", locale).format(now).replace(".", "");
@@ -133,34 +168,112 @@ final class NaveScreens {
         return (day + " · " + now.getDayOfMonth() + " " + month).toUpperCase(locale);
     }
 
-    /** A view the size of Home that draws its flat box onto one screen's glass. */
+    /**
+     * A view laid out over just the part of Home it draws in. Subclasses draw in Home's coordinates; the view shifts
+     * the canvas by its own position.
+     */
     @SuppressLint("ViewConstructor")   // built in code only
-    private abstract static class Screen extends View {
-        private final float[] glass;
-        private final Matrix matrix = new Matrix();
-        private final float[] flat = {0, 0, FLAT_W, 0, FLAT_W, FLAT_H, 0, FLAT_H};
+    private abstract static class Layer extends View {
+        private int homeW, homeH;
+        private float left, top;
 
-        Screen(Context context, float[] glass) {
+        Layer(Context context) {
             super(context);
-            this.glass = glass;
             setFocusable(false);
             setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
         }
 
-        @Override
-        protected void onSizeChanged(int w, int h, int oldw, int oldh) {
-            matrix.setPolyToPoly(flat, 0, glassOnView(glass, w, h), 0, 4);
+        void place(int width, int height) {
+            if (width <= 0 || height <= 0 || (width == homeW && height == homeH)) return;
+            homeW = width;
+            homeH = height;
+            RectF area = area(width, height);
+            int l = Math.max(0, (int) Math.floor(area.left) - 2), t = Math.max(0, (int) Math.floor(area.top) - 2);
+            int r = Math.min(width, (int) Math.ceil(area.right) + 2);
+            int b = Math.min(height, (int) Math.ceil(area.bottom) + 2);
+            left = l;
+            top = t;
+            FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(Math.max(0, r - l), Math.max(0, b - t));
+            params.gravity = Gravity.TOP | Gravity.LEFT;
+            params.leftMargin = l;
+            params.topMargin = t;
+            setLayoutParams(params);
+            placed(width, height);
+            invalidate();
         }
+
+        /** The rectangle this layer draws in, on Home of width x height. */
+        abstract RectF area(int width, int height);
+
+        /** Home's size is known: build what depends on it. */
+        abstract void placed(int width, int height);
 
         @Override
         protected final void onDraw(Canvas canvas) {
+            if (homeW == 0) return;
             int save = canvas.save();
-            canvas.concat(matrix);
-            drawFlat(canvas);
+            canvas.translate(-left, -top);
+            drawHome(canvas);
             canvas.restoreToCount(save);
         }
 
-        abstract void drawFlat(Canvas canvas);
+        abstract void drawHome(Canvas canvas);
+    }
+
+    /**
+     * One side screen: a flat box mapped onto its glass. The text goes into a bitmap of the flat box when it changes
+     * (drawText), and each draw puts that bitmap, and anything live (drawLive), through the perspective.
+     */
+    @SuppressLint("ViewConstructor")   // built in code only
+    private abstract static class Screen extends Layer {
+        private final float[] glass;
+        private final Matrix matrix = new Matrix();
+        private final float[] flat = {0, 0, FLAT_W, 0, FLAT_W, FLAT_H, 0, FLAT_H};
+        private final Bitmap textBitmap = Bitmap.createBitmap((int) FLAT_W, (int) FLAT_H, Bitmap.Config.ARGB_8888);
+        private final Canvas textCanvas = new Canvas(textBitmap);
+        private final Paint bitmapPaint = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
+        private boolean hasText;
+
+        Screen(Context context, float[] glass) {
+            super(context);
+            this.glass = glass;
+        }
+
+        @Override
+        RectF area(int width, int height) {
+            float[] g = glassOnView(glass, width, height);
+            RectF area = new RectF(g[0], g[1], g[0], g[1]);
+            for (int i = 2; i < 8; i += 2) area.union(g[i], g[i + 1]);
+            return area;
+        }
+
+        @Override
+        void placed(int width, int height) {
+            matrix.setPolyToPoly(flat, 0, glassOnView(glass, width, height), 0, 4);
+        }
+
+        /** Redraws the text bitmap with drawText and shows it. */
+        final void refreshText() {
+            textBitmap.eraseColor(Color.TRANSPARENT);
+            hasText = drawText(textCanvas);
+            invalidate();
+        }
+
+        /** Draws the text of the flat box; false when there is none. */
+        abstract boolean drawText(Canvas canvas);
+
+        /** What changes every frame, in the flat box. */
+        void drawLive(Canvas canvas) {
+        }
+
+        @Override
+        final void drawHome(Canvas canvas) {
+            int save = canvas.save();
+            canvas.concat(matrix);
+            if (hasText) canvas.drawBitmap(textBitmap, 0, 0, bitmapPaint);
+            drawLive(canvas);
+            canvas.restoreToCount(save);
+        }
 
         static TextPaint text(Typeface face, float size, int color) {
             TextPaint paint = new TextPaint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG);
@@ -205,17 +318,18 @@ final class NaveScreens {
             if (!nextTime.equals(timeText) || !nextDate.equals(dateText)) {
                 timeText = nextTime;
                 dateText = nextDate;
-                invalidate();
+                refreshText();
             }
             long ms = 60_000L - (System.currentTimeMillis() % 60_000L) + 50;
             postDelayed(tick, ms);
         }
 
         @Override
-        void drawFlat(Canvas canvas) {
-            if (timeText.isEmpty()) return;
+        boolean drawText(Canvas canvas) {
+            if (timeText.isEmpty()) return false;
             canvas.drawText(timeText, FLAT_W / 2, 172, time);
             canvas.drawText(dateText, FLAT_W / 2, 262, date);
+            return true;
         }
     }
 
@@ -232,9 +346,8 @@ final class NaveScreens {
         private final float[] target = new float[BARS];
         private final float[] shown = new float[BARS];
         private final Runnable frame = this::frame;
-        final LedRow leds;
+        private final LedRow leds;
         private String titleText = "", artistText = "";
-        private CharSequence titleFit = "", artistFit = "";
         private boolean playing;
         /** The bass lately, and the kick: 1 when the bass jumps above it, then fading. */
         private float bassAverage, kick;
@@ -250,12 +363,15 @@ final class NaveScreens {
 
         @Override
         public void showTrack(String nextTitle, String nextArtist, boolean nowPlaying) {
-            titleText = nextTitle == null ? "" : nextTitle;
-            artistText = nextArtist == null ? "" : nextArtist;
-            titleFit = TextUtils.ellipsize(titleText, title, FLAT_W - 60, TextUtils.TruncateAt.END);
-            artistFit = TextUtils.ellipsize(artistText, artist, FLAT_W - 60, TextUtils.TruncateAt.END);
+            String nextTitleText = nextTitle == null ? "" : nextTitle;
+            String nextArtistText = nextArtist == null ? "" : nextArtist;
             boolean was = playing;
-            playing = nowPlaying && !titleText.isEmpty();
+            playing = nowPlaying && !nextTitleText.isEmpty();
+            if (!nextTitleText.equals(titleText) || !nextArtistText.equals(artistText) || was != playing) {
+                titleText = nextTitleText;
+                artistText = nextArtistText;
+                refreshText();
+            }
             if (!playing) {
                 java.util.Arrays.fill(target, 0);
                 java.util.Arrays.fill(shown, 0);
@@ -305,16 +421,24 @@ final class NaveScreens {
         }
 
         @Override
-        void drawFlat(Canvas canvas) {
-            if (!playing) return;
+        boolean drawText(Canvas canvas) {
+            if (!playing) return false;
+            CharSequence titleFit = TextUtils.ellipsize(titleText, title, FLAT_W - 60, TextUtils.TruncateAt.END);
+            CharSequence artistFit = TextUtils.ellipsize(artistText, artist, FLAT_W - 60, TextUtils.TruncateAt.END);
             canvas.drawText(titleFit, 0, titleFit.length(), FLAT_W / 2, 66, title);
             if (artistFit.length() > 0) canvas.drawText(artistFit, 0, artistFit.length(), FLAT_W / 2, 114, artist);
+            return true;
+        }
+
+        @Override
+        void drawLive(Canvas canvas) {
+            if (!playing) return;
             float step = (BAR_X1 - BAR_X0) / BARS;
             float width = step * (1 - BAR_GAP);
             for (int i = 0; i < BARS; i++) {
                 float h = Math.max(4, shown[i] * BAR_MAX);
                 float x = BAR_X0 + i * step + (step - width) / 2;
-                canvas.drawRoundRect(x, BAR_BASE - h, x + width, BAR_BASE, 3, 3, bars);
+                canvas.drawRect(x, BAR_BASE - h, x + width, BAR_BASE, bars);
             }
         }
     }
@@ -325,41 +449,43 @@ final class NaveScreens {
      * drawn while no music plays, so the row looks as the video has it (dark).
      */
     @SuppressLint("ViewConstructor")   // built in code only
-    static final class LedRow extends View {
-        private static final float HALO = 3, SQUASH = 0.88f;
+    static final class LedRow extends Layer {
         private final Paint[] lens = new Paint[LEDS], halo = new Paint[LEDS];
         private final float[] x = new float[LEDS], y = new float[LEDS], r = new float[LEDS];
         MusicScreen music;
 
         LedRow(Context context) {
             super(context);
-            setFocusable(false);
-            setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
         }
 
         @Override
-        protected void onSizeChanged(int w, int h, int oldw, int oldh) {
-            float scale = Math.max(w / VIDEO_W, h / VIDEO_H);
-            float dx = (w - VIDEO_W * scale) / 2, dy = (h - VIDEO_H * scale) / 2;
+        RectF area(int width, int height) {
+            float[] a = ledArea(width, height);
+            return new RectF(a[0], a[1], a[2], a[3]);
+        }
+
+        @Override
+        void placed(int width, int height) {
+            float[] v = videoOnView(width, height);
             for (int i = 0; i < LEDS; i++) {
                 float[] led = led(i);
-                x[i] = led[0] * scale + dx;
-                y[i] = led[1] * scale + dy;
-                r[i] = led[2] * scale;
+                x[i] = led[0] * v[0] + v[1];
+                y[i] = led[1] * v[0] + v[2];
+                r[i] = led[2] * v[0];
                 int color = tyber(ledBar(i) / (LEDS / 2f - 1));
                 int core = blend(color, 0xFFFFFFFF, 0.25f);
                 lens[i] = new Paint(Paint.ANTI_ALIAS_FLAG);
                 lens[i].setShader(new RadialGradient(x[i], y[i], r[i],
                         new int[]{core, color, color & 0x00FFFFFF}, new float[]{0, 0.8f, 1}, Shader.TileMode.CLAMP));
                 halo[i] = new Paint(Paint.ANTI_ALIAS_FLAG);
-                halo[i].setShader(new RadialGradient(x[i], y[i], r[i] * HALO,
+                halo[i].setShader(new RadialGradient(x[i], y[i], r[i] * LED_HALO,
                         new int[]{(color & 0x00FFFFFF) | 0x66000000, (color & 0x00FFFFFF) | 0x22000000,
                                 color & 0x00FFFFFF}, new float[]{0, 0.35f, 1}, Shader.TileMode.CLAMP));
             }
         }
 
         @Override
-        protected void onDraw(Canvas canvas) {
+        void drawHome(Canvas canvas) {
             if (music == null || !music.playing() || lens[0] == null) return;
             for (int i = 0; i < LEDS; i++) {
                 int alpha = Math.round(Math.min(1, music.ledLevel(ledBar(i))) * 255);
@@ -368,8 +494,8 @@ final class NaveScreens {
                 lens[i].setAlpha(alpha);
                 int save = canvas.save();
                 // seen from below the lenses are a little flatter than round
-                canvas.scale(1, SQUASH, x[i], y[i]);
-                canvas.drawCircle(x[i], y[i], r[i] * HALO, halo[i]);
+                canvas.scale(1, LED_SQUASH, x[i], y[i]);
+                canvas.drawCircle(x[i], y[i], r[i] * LED_HALO, halo[i]);
                 canvas.drawCircle(x[i], y[i], r[i], lens[i]);
                 canvas.restoreToCount(save);
             }

@@ -98,7 +98,8 @@ final class WallpaperPlayer {
         caption = names.isEmpty() ? null : makeCaption(context, root);
         pictures = config.wallpaperEnabled && !files.isEmpty();
         if (config.wallpaperVideo != null) {
-            video = new WallpaperVideo(context, root, config.wallpaperVideo, config.wallpaperDim, this::showPictures);
+            video = new WallpaperVideo(context, root, config.wallpaperVideo, config.wallpaperVideoStart, config.wallpaperDim,
+                    this::showPictures);
             // Over the video and its shade, under Home's own views.
             nave = config.naveScreens ? new NaveScreens(context, root, video.layers()) : null;
         } else {
