@@ -192,6 +192,8 @@ final class Config {
     boolean wallpaperViewButton;
     /** The Nave video's side screens: clock on the left, what plays on the right (theme nave_screens, needs wallpaper_video). */
     boolean naveScreens;
+    /** The top buttons as lenses at the end of the Nave's LED row (theme nave_buttons, NaveButtons). */
+    boolean naveButtons;
     /** The dock band's opacity in percent (config.json dock_opacity, 30-100): below 100 the wallpaper shows through. */
     final int dockOpacity;
     /**
@@ -675,6 +677,7 @@ final class Config {
         config.wallpaperVideoStart = config.wallpaperVideo != null ? integer(json, "wallpaper_video_start", 0, 0, 86_400) : 0;
         config.wallpaperViewButton = json != null && bool(json, "wallpaper_view_button", false);
         config.naveScreens = config.wallpaperVideo != null && bool(json, "nave_screens", false);
+        config.naveButtons = json != null && bool(json, "nave_buttons", false);
         return config;
     }
 

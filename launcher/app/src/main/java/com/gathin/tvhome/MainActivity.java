@@ -811,6 +811,9 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             }
         }
         if (festive) applyFestiveSkin((TextView) btnInputs, (TextView) btnSettings);
+        naveButtons = cfg.naveButtons;
+        if (naveButtons) NaveButtons.apply(findViewById(R.id.topButtons), root, density, advancedEffects,
+                reducedMotion ? Motion.REDUCED_MS : 160);
 
         // Hide the glass when focus leaves the tiles.
         getWindow().getDecorView().getViewTreeObserver().addOnGlobalFocusChangeListener((oldF, newF) -> {
@@ -1594,6 +1597,8 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     /** The clock and the apps are faded out so only the wallpaper and the top buttons show. */
     private boolean viewMode;
     private TextView btnViewMode;
+    /** nave_buttons: the top buttons drawn as lenses of the Nave's LED row. */
+    private boolean naveButtons;
 
     /**
      * Fades the clock block, the stats line, the grid and the glass highlight out (or back in). Only alpha changes, so
@@ -1610,6 +1615,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         }
         grid.setDescendantFocusability(on ? ViewGroup.FOCUS_BLOCK_DESCENDANTS : ViewGroup.FOCUS_AFTER_DESCENDANTS);
         btnViewMode.setCompoundDrawablesRelativeWithIntrinsicBounds(on ? R.drawable.ic_visibility : R.drawable.ic_visibility_off, 0, 0, 0);
+        if (naveButtons) NaveButtons.fitIcon(btnViewMode, density);
         btnViewMode.requestFocus();
     }
 
