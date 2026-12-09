@@ -61,8 +61,8 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
         /** Hold OK on a tile: the activity shows the tile menu (move, remove from Home, app info). */
         void onTileLongPress(int position, View card);
         void onLibraryUp();
-        /** Down on the library button. Return true when it moved the focus. */
-        boolean onLibraryDown();
+        /** Down on the library button (nave_buttons: to the keys under the apps). */
+        void onLibraryDown();
     }
 
     static final class Entry {

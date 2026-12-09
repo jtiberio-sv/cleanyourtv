@@ -3,6 +3,7 @@ package com.gathin.tvhome;
 import android.annotation.SuppressLint;
 import android.content.Context;
 import android.content.res.ColorStateList;
+import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.ColorFilter;
 import android.graphics.LinearGradient;
@@ -18,8 +19,9 @@ import android.widget.TextView;
 
 /**
  * Theme key nave_buttons, for the Nave wallpaper: the top-bar buttons (volume, eye, gear) become keys at the foot of
- * the cockpit's centre panel, under the map, in place of the four little lamps there: a dark tray (Tray, a layer of
- * NaveScreens) covers the lamps and the keys sit on it, centred, at the lamps' own pitch. Each key is drawn level
+ * the cockpit's centre panel, under the map, in place of the four little lamps there: a patch in the panel's own
+ * colours (Tray, a layer of NaveScreens) paints the lamps out, and the keys sit on the bare panel, centred, at the
+ * lamps' own pitch. Each key is drawn level
  * (metal edge, dark glass, cyan icon); focus lights the edge and a cyan halo instead of the white pill.
  *
  * <p>Only the drawing and the place on screen change: the buttons stay in the top bar's layout, so the focus order,
@@ -27,10 +29,19 @@ import android.widget.TextView;
  */
 final class NaveButtons {
     /** A key's size, the keys' pitch (the four lamps') and their centre line, in pixels of the 1920x1080 video. */
-    static final float KEY_W = 88, KEY_H = 40, PITCH = 109.5f, Y = 1051, CENTRE_X = 960;
-    /** The tray under the keys, over the four lamps (767-1152 across, 1067 down to the frame's edge). */
-    static final float[] TRAY = {744, 1022, 1176, 1100};
-    static final float TRAY_RADIUS = 14;
+    static final float KEY_W = 88, KEY_H = 40, PITCH = 109.5f, Y = 1045, CENTRE_X = 960;
+    /**
+     * The patch over the four lamps (767-1152 across, 1067 down to the frame's edge, glowing a few pixels around), with
+     * its feathered edge: it fades out over TRAY_FEATHER on all four sides. The bottom one falls past the frame's edge.
+     */
+    static final float[] TRAY = {740, 1044, 1180, 1092};
+    static final float TRAY_FEATHER = 12;
+    /** The panel's colour at the patch's edges, row by row (video y, then RGB): the mean of 24 frames over the loop. */
+    static final int[][] PANEL_ROWS = {
+            {1036, 43, 43, 45}, {1044, 43, 42, 45}, {1052, 42, 42, 45}, {1058, 40, 41, 45},
+            {1064, 36, 39, 43}, {1070, 32, 36, 41}, {1076, 28, 33, 38}, {1080, 26, 31, 36}};
+    /** How far the focus halo reaches past the key's edge, in video pixels, before FOCUS_SCALE: 3 rings 2.2 apart, 3 wide. */
+    static final float HALO = 3 * 2.2f + 1.5f;
     /** The key's face width before the view is scaled to the video, in dp; the view is 42dp, room for the halo. */
     static final float FACE_DP = 32;
     /** The icon's height, in video pixels. */
@@ -52,6 +63,45 @@ final class NaveButtons {
     /** Half the width a key takes on screen, in video pixels. */
     static float halfWidth() {
         return KEY_W / 2;
+    }
+
+    /** The panel's colour (opaque ARGB) at row {@code y} of the video, between the measured rows. */
+    static int panelColour(float y) {
+        int[][] rows = PANEL_ROWS;
+        if (y <= rows[0][0]) return argb(255, rows[0][1], rows[0][2], rows[0][3]);
+        for (int i = 1; i < rows.length; i++) {
+            if (y > rows[i][0]) continue;
+            float t = (y - rows[i - 1][0]) / (rows[i][0] - rows[i - 1][0]);
+            int[] a = rows[i - 1], b = rows[i];
+            return argb(255, mix(a[1], b[1], t), mix(a[2], b[2], t), mix(a[3], b[3], t));
+        }
+        int[] last = rows[rows.length - 1];
+        return argb(255, last[1], last[2], last[3]);
+    }
+
+    /** The patch's opacity, 0-1, at a point of the video: 1 inside, down to 0 across the feather on every side. */
+    static float trayOpacity(float x, float y) {
+        float edge = Math.min(Math.min(x - TRAY[0], TRAY[2] - x), Math.min(y - TRAY[1], TRAY[3] - y));
+        float t = Math.max(0, Math.min(1, edge / TRAY_FEATHER));
+        return t * t * (3 - 2 * t);   // smoothstep: no visible line where the fade starts
+    }
+
+    private static int mix(int a, int b, float t) {
+        return Math.round(a + (b - a) * t);
+    }
+
+    private static int argb(int a, int r, int g, int b) {
+        return a << 24 | r << 16 | g << 8 | b;
+    }
+
+    /** The key's face on screen, in window pixels, as the view is now (moved and scaled onto its slot). */
+    static RectF face(View button, float density) {
+        int[] at = new int[2];
+        button.getLocationInWindow(at);
+        float cx = at[0] + button.getWidth() * button.getScaleX() / 2;
+        float cy = at[1] + button.getHeight() * button.getScaleY() / 2;
+        float w = FACE_DP * density * button.getScaleX() / 2, h = w * KEY_H / KEY_W;
+        return new RectF(cx - w, cy - h, cx + w, cy + h);
     }
 
     /** The view's scale that brings a face {@code facePx} wide to KEY_W, with the video drawn at {@code videoScale}. */
@@ -221,21 +271,18 @@ final class NaveButtons {
         }
     }
 
-    /** The dark tray the keys sit on, over the four lamps under the map; drawn under Home's views, over the video. */
+    /**
+     * The patch that paints the four lamps out: the panel's colours row by row, fading out at its edges. Built once
+     * into a bitmap when Home's size is known; drawn under Home's views, over the video.
+     */
     @SuppressLint("ViewConstructor")   // built in code only
     static final class Tray extends NaveScreens.Layer {
-        private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint rim = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint shine = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final RectF box = new RectF();
-        private float scale = 1, dx, dy;
+        private final Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG);
+        private Bitmap patch;
+        private float left, top;
 
         Tray(Context context) {
             super(context);
-            fill.setColor(0xFF14161B);
-            rim.setStyle(Paint.Style.STROKE);
-            rim.setColor(0xFF4E525C);
-            shine.setColor(0xFF6E7480);
         }
 
         @Override
@@ -248,22 +295,27 @@ final class NaveButtons {
         @Override
         void placed(int width, int height) {
             float[] v = NaveScreens.videoOnView(width, height);
-            scale = v[0];
-            dx = v[1];
-            dy = v[2];
-            rim.setStrokeWidth(2 * scale);
-            shine.setStrokeWidth(scale);
+            RectF area = area(width, height);
+            int l = (int) Math.floor(area.left), t = (int) Math.floor(area.top);
+            int w = Math.max(1, (int) Math.ceil(area.right) - l), h = Math.max(1, Math.min(height, (int) Math.ceil(area.bottom)) - t);
+            int[] pixels = new int[w * h];
+            for (int py = 0; py < h; py++) {
+                float y = (t + py + 0.5f - v[2]) / v[0];
+                int colour = panelColour(y) & 0xFFFFFF;
+                for (int px = 0; px < w; px++) {
+                    float x = (l + px + 0.5f - v[1]) / v[0];
+                    pixels[py * w + px] = Math.round(255 * trayOpacity(x, y)) << 24 | colour;
+                }
+            }
+            if (patch != null) patch.recycle();
+            patch = Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888);
+            left = l;
+            top = t;
         }
 
         @Override
         void drawHome(Canvas canvas) {
-            box.set(TRAY[0] * scale + dx, TRAY[1] * scale + dy, TRAY[2] * scale + dx, TRAY[3] * scale + dy);
-            float r = TRAY_RADIUS * scale;
-            canvas.drawRoundRect(box, r, r, fill);
-            box.inset(scale, scale);
-            canvas.drawRoundRect(box, r, r, rim);
-            float y = (TRAY[1] + 2) * scale + dy;
-            canvas.drawLine((TRAY[0] + TRAY_RADIUS) * scale + dx, y, (TRAY[2] - TRAY_RADIUS) * scale + dx, y, shine);
+            if (patch != null) canvas.drawBitmap(patch, left, top, paint);
         }
 
         @Override

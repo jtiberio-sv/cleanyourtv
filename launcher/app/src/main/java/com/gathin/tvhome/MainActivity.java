@@ -24,6 +24,7 @@ import android.graphics.LinearGradient;
 import android.graphics.Paint;
 import android.graphics.RadialGradient;
 import android.graphics.Rect;
+import android.graphics.RectF;
 import android.graphics.Shader;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.ColorDrawable;
@@ -781,17 +782,15 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         View.OnKeyListener pillKeys = (v, keyCode, event) -> {
             if (event.getAction() != KeyEvent.ACTION_DOWN) return false;
             // nave_buttons: the bar is drawn as keys under the apps, so Up and Down trade places.
-            if (keyCode == (naveButtons ? KeyEvent.KEYCODE_DPAD_DOWN : KeyEvent.KEYCODE_DPAD_UP)) return true;
-            if (keyCode == (naveButtons ? KeyEvent.KEYCODE_DPAD_UP : KeyEvent.KEYCODE_DPAD_DOWN)) {
-                if (viewMode) return true;   // the apps are hidden: nothing below to reach
-                if (naveButtons) lastKey = v;
-                // Keys: back to the library button, the row right above them, when there is one.
-                if (naveButtons && adapter.isLibraryAt(adapter.appCount())) {
-                    focusLibrary();
-                    return true;
-                }
-                // Back to the dock tile Up came from, not wherever the focus finder lands (keys: the tile Down left).
-                focusTile(singleRow || naveButtons ? lastFocused : lastFocused % COLUMNS);
+            int away = naveButtons ? KeyEvent.KEYCODE_DPAD_DOWN : KeyEvent.KEYCODE_DPAD_UP;
+            int back = naveButtons ? KeyEvent.KEYCODE_DPAD_UP : KeyEvent.KEYCODE_DPAD_DOWN;
+            if (keyCode == away || keyCode == back) {
+                if (keyCode == back && naveButtons && !viewMode) lastKey = v;
+                // Back to the library button right above the keys, or to the tile the focus left, not wherever the
+                // focus finder lands.
+                int count = adapter.appCount();
+                moveFocus(VerticalFocus.fromTopBar(keyCode == KeyEvent.KEYCODE_DPAD_UP, count, COLUMNS, singleRow,
+                        lastFocused, adapter.isLibraryAt(count), viewMode, naveButtons));
                 return true;
             }
             int firstButton = btnInputs.getVisibility() == View.VISIBLE ? R.id.btnInputs : firstTopButton().getId();
@@ -2276,16 +2275,22 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     @Override
     public boolean onTileVerticalKey(int position, int keyCode) {
         int count = adapter.appCount();
-        int target;
+        boolean vertical = keyCode == KeyEvent.KEYCODE_DPAD_UP || keyCode == KeyEvent.KEYCODE_DPAD_DOWN;
+        if (vertical) {
+            // Up from the dock leaves for the top bar (nave_buttons: the bar is below, so nowhere); Down past the
+            // last row goes to the library button, or the keys.
+            VerticalFocus move = VerticalFocus.fromTile(position, count, COLUMNS, singleRow,
+                    keyCode == KeyEvent.KEYCODE_DPAD_UP, adapter.isLibraryAt(count), naveButtons);
+            if (move.to == VerticalFocus.To.PASS) return false;
+            moveFocus(move);
+            // The default focus search clicks for Left/Right; Up/Down are handled here, so click for them too.
+            if (move.to == VerticalFocus.To.TILE) grid.playSoundEffect(keyCode == KeyEvent.KEYCODE_DPAD_UP
+                    ? SoundEffectConstants.NAVIGATION_UP : SoundEffectConstants.NAVIGATION_DOWN);
+            return true;
+        }
         if (singleRow) {
-            // One row: Up leaves for the top bar, Down has nowhere to go, and Left/Right walk the whole row,
-            // stopping at its two ends (the default focus search scrolls the row to the next tile).
-            if (keyCode == KeyEvent.KEYCODE_DPAD_UP) return naveButtons;   // nave_buttons: the bar is below
-            if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
-                if (adapter.isLibraryAt(count)) focusLibrary();
-                else if (naveButtons) focusKeys();
-                return true;
-            }
+            // One row: Left/Right walk the whole row, stopping at its two ends (the default focus search scrolls the
+            // row to the next tile).
             boolean forward = rtlAppGrid ? keyCode == KeyEvent.KEYCODE_DPAD_LEFT : keyCode == KeyEvent.KEYCODE_DPAD_RIGHT;
             int last = adapter.focusablePosition(count - 1);
             if (forward && position >= last) {
@@ -2307,23 +2312,29 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             return GridNavigation.atHorizontalEdge(position, rowCount, COLUMNS,
                     rtlAppGrid, keyCode == KeyEvent.KEYCODE_DPAD_LEFT);
         }
-        if (keyCode == KeyEvent.KEYCODE_DPAD_UP) {
-            if (position < COLUMNS) return naveButtons;    // dock row: let focus move to the top bar (nave_buttons: below)
-            target = position - COLUMNS;
-        } else {
-            int lastRowStart = ((count - 1) / COLUMNS) * COLUMNS;
-            if (position >= lastRowStart) {
-                if (adapter.isLibraryAt(count)) focusLibrary();
-                else if (naveButtons) focusKeys();
-                return true;
-            }
-            target = Math.min(position + COLUMNS, count - 1);
+        return false;
+    }
+
+    /** Moves the focus where VerticalFocus said; PASS and STAY leave it. */
+    private void moveFocus(VerticalFocus move) {
+        switch (move.to) {
+            case TILE:
+                focusTile(move.tile);
+                break;
+            case LIBRARY:
+                focusLibrary();
+                break;
+            case KEYS:
+                focusKeys();
+                break;
+            case TOP_BAR:
+                libraryFocusPending = false;
+                cancelPendingFocusScroll();
+                firstTopButton().requestFocus();
+                break;
+            default:
+                break;
         }
-        focusTile(target);
-        // The default focus search clicks for Left/Right; Up/Down are handled here, so click for them too.
-        grid.playSoundEffect(keyCode == KeyEvent.KEYCODE_DPAD_UP
-                ? SoundEffectConstants.NAVIGATION_UP : SoundEffectConstants.NAVIGATION_DOWN);
-        return true;
     }
 
     @Override public void onLibraryFocused() {
@@ -2409,31 +2420,35 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     }
 
     @Override public void onLibraryUp() {
-        if (adapter.appCount() == 0) { firstTopButton().requestFocus(); return; }
-        int lastRow = ((adapter.appCount() - 1) / COLUMNS) * COLUMNS;
-        focusTile(Math.min(lastRow + lastFocused % COLUMNS, adapter.appCount() - 1));
+        moveFocus(VerticalFocus.fromLibrary(true, adapter.appCount(), COLUMNS, lastFocused, naveButtons));
     }
 
-    @Override public boolean onLibraryDown() {
-        return naveButtons && focusKeys();
+    @Override public void onLibraryDown() {
+        moveFocus(VerticalFocus.fromLibrary(false, adapter.appCount(), COLUMNS, lastFocused, naveButtons));
     }
 
-    /** nave_buttons: focuses the key Up last left from, or the middle key, on the way down from the apps. */
+    /**
+     * nave_buttons: focuses the key Up last left from, or the middle key when that one is gone or refuses, on the way
+     * down from the apps.
+     */
     private boolean focusKeys() {
-        View target = lastKey != null && lastKey.getVisibility() == View.VISIBLE ? lastKey : null;
-        if (target == null) {
-            ViewGroup bar = findViewById(R.id.topButtons);
-            List<View> keys = new ArrayList<>();
-            for (int i = 0; i < bar.getChildCount(); i++) {
-                View key = bar.getChildAt(i);
-                if (key.getVisibility() == View.VISIBLE && key.isFocusable()) keys.add(key);
-            }
-            if (keys.isEmpty()) return false;
-            target = keys.get((keys.size() - 1) / 2);
+        if (takesFocus(lastKey) && lastKey.requestFocus()) {
+            grid.playSoundEffect(SoundEffectConstants.NAVIGATION_DOWN);
+            return true;
         }
-        if (!target.requestFocus()) return false;
+        ViewGroup bar = findViewById(R.id.topButtons);
+        List<View> keys = new ArrayList<>();
+        for (int i = 0; i < bar.getChildCount(); i++) {
+            View key = bar.getChildAt(i);
+            if (takesFocus(key)) keys.add(key);
+        }
+        if (keys.isEmpty() || !keys.get(VerticalFocus.middle(keys.size())).requestFocus()) return false;
         grid.playSoundEffect(SoundEffectConstants.NAVIGATION_DOWN);
         return true;
+    }
+
+    private static boolean takesFocus(View key) {
+        return key != null && key.isAttachedToWindow() && key.getVisibility() == View.VISIBLE && key.isFocusable();
     }
 
     /** nave_buttons: the key that had focus when Up left the keys, where Down from the apps lands again. */
@@ -2490,7 +2505,9 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         cancelPendingFocusScroll();
         if (adapter.appCount() == 0) {
             if (adapter.isLibraryAt(0)) focusLibrary();
-            else firstTopButton().requestFocus();
+            // nave_buttons: the bar is below, not above; the keys take the focus only when it is nowhere yet.
+            else if (!naveButtons) firstTopButton().requestFocus();
+            else if (getCurrentFocus() == null) focusKeys();
             return;
         }
         final int pos = adapter.focusablePosition(Math.max(0, Math.min(position, adapter.appCount() - 1)));
@@ -3240,15 +3257,58 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         return popup;
     }
 
-    /** Drop in: fade and unfold from the top edge, hanging under the anchor pill. */
+    /**
+     * Drop in: fade and unfold from the top edge, hanging under the anchor pill. nave_buttons: the pills are keys at
+     * the foot of the screen, so the menu rises from the key instead, unfolding from its bottom edge.
+     */
     private void dropIn(PopupWindow popup, View panel, View anchor, int gravity) {
         panel.setAlpha(0f);
-        panel.setPivotY(0f);
         panel.setScaleY(0.92f);
-        panel.setTranslationY(-8 * density);
-        popup.showAsDropDown(anchor, 0, (int) (10 * density), gravity);
+        if (risesFromKey(anchor)) {
+            // The key is moved and scaled onto the video: place the menu by where it is drawn, not laid out.
+            RectF key = NaveButtons.face(anchor, density);
+            int width = popup.getWidth();
+            panel.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+            int height = popup.getHeight() > 0 ? Math.min(popup.getHeight(), panel.getMeasuredHeight())
+                    : panel.getMeasuredHeight();
+            int margin = (int) (24 * density);
+            int x = Math.round(gravity == Gravity.END ? key.right - width : key.left);
+            x = Math.max(margin, Math.min(x, root.getWidth() - width - margin));
+            int y = Math.max(margin, Math.round(key.top - MENU_GAP_DP * density) - height);
+            panel.setPivotY(height);
+            panel.setTranslationY(8 * density);
+            int[] rootAt = new int[2];
+            root.getLocationInWindow(rootAt);
+            popup.showAtLocation(root, Gravity.TOP | Gravity.START, rootAt[0] + x, rootAt[1] + y);
+        } else {
+            panel.setPivotY(0f);
+            panel.setTranslationY(-8 * density);
+            popup.showAsDropDown(anchor, 0, (int) (10 * density), gravity);
+        }
         panel.animate().alpha(1f).scaleY(1f).translationY(0f).setDuration(reducedMotion ? Motion.REDUCED_MS : 220)
                 .setInterpolator(new android.view.animation.DecelerateInterpolator(1.6f)).start();
+    }
+
+    /** nave_buttons: the gap between a key's face and the menu that rises from it, room for the focus halo. */
+    private static final float MENU_GAP_DP = 12;
+
+    /** nave_buttons: a menu anchored to one of the keys, which sit at the foot of the screen. */
+    private boolean risesFromKey(View anchor) {
+        return naveButtons && anchor.getParent() == findViewById(R.id.topButtons);
+    }
+
+    /** The height a menu has from its anchor to the screen's far edge: up from a key, else down from the pill. */
+    private int menuRoom(View anchor) {
+        int margin = (int) (34 * density);
+        if (risesFromKey(anchor)) {
+            int[] rootAt = new int[2];
+            root.getLocationInWindow(rootAt);
+            return Math.round(NaveButtons.face(anchor, density).top - MENU_GAP_DP * density) - rootAt[1] - margin;
+        }
+        int[] at = new int[2];
+        anchor.getLocationInWindow(at);
+        return root.getHeight() - (at[1] + anchor.getHeight()) - margin;
     }
 
     private void addSeparator(LinearLayout rows) {
@@ -3555,10 +3615,8 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         updateCardStates(rows);
         // Scroll inside the panel instead of running off the bottom of a 720p screen.
         panel.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED);
-        int[] at = new int[2];
-        anchor.getLocationInWindow(at);
-        int room = root.getHeight() - (at[1] + anchor.getHeight()) - (int) (34 * density);
-        popup.setHeight(Math.min(panel.getMeasuredHeight(), Math.max(room, (int) (120 * density))));
+        // nave_buttons: the Settings key is at the foot of the screen, so the room is above it.
+        popup.setHeight(Math.min(panel.getMeasuredHeight(), Math.max(menuRoom(anchor), (int) (120 * density))));
         // Hebrew places Settings on the left: align the outer panel inward, like its parent menu.
         dropIn(popup, panel, anchor, getResources().getBoolean(R.bool.rtl_menu_bar)
                 ? Gravity.START : Gravity.END);

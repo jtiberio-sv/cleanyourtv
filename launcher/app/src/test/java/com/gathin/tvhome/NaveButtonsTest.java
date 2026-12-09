@@ -17,14 +17,40 @@ public class NaveButtonsTest {
         assertTrue(2 * NaveButtons.halfWidth() < NaveButtons.PITCH - 10);
     }
 
-    @Test public void theTrayHoldsTheKeysAndCoversTheFourLamps() {
+    @Test public void thePatchCoversTheFourLampsSolidly() {
+        // the lamps: 767-1152 across, from 1067 down, with their glow; fully covered inside the feather
+        assertEquals(1, NaveButtons.trayOpacity(767 - 12, 1060), 0.001f);
+        assertEquals(1, NaveButtons.trayOpacity(1152 + 12, 1060), 0.001f);
+        assertEquals(1, NaveButtons.trayOpacity(960, NaveScreens.VIDEO_H - 0.5f), 0.001f);
+        assertEquals(1, NaveButtons.trayOpacity(767 - 12, NaveScreens.VIDEO_H - 0.5f), 0.001f);
+    }
+
+    @Test public void thePatchFadesOutOnEverySide() {
         float[] t = NaveButtons.TRAY;
-        assertTrue(NaveButtons.slot(0, 3)[0] - NaveButtons.halfWidth() > t[0] + 10);
-        assertTrue(NaveButtons.slot(2, 3)[0] + NaveButtons.halfWidth() < t[2] - 10);
-        assertTrue(NaveButtons.Y - NaveButtons.KEY_H / 2 > t[1] + 4);
-        assertTrue(NaveButtons.Y + NaveButtons.KEY_H / 2 < NaveScreens.VIDEO_H - 4);
-        // the lamps: 767-1152 across, from 1067 down, with their glow
-        assertTrue(t[0] < 767 - 12 && t[2] > 1152 + 12 && t[1] < 1060 && t[3] >= NaveScreens.VIDEO_H);
+        assertEquals(0, NaveButtons.trayOpacity(t[0], 1070), 0.001f);
+        assertEquals(0, NaveButtons.trayOpacity(t[2], 1070), 0.001f);
+        assertEquals(0, NaveButtons.trayOpacity(960, t[1]), 0.001f);
+        assertEquals(0, NaveButtons.trayOpacity(960, t[3]), 0.001f);
+        float half = NaveButtons.trayOpacity(t[0] + NaveButtons.TRAY_FEATHER / 2, 1070);
+        assertTrue(half > 0.4f && half < 0.6f);
+        // the bottom fade lies past the frame's edge
+        assertTrue(t[3] - NaveButtons.TRAY_FEATHER >= NaveScreens.VIDEO_H);
+    }
+
+    @Test public void thePatchTakesThePanelsColourRowByRow() {
+        assertEquals(0xFF2B2A2D, NaveButtons.panelColour(1044));
+        assertEquals(0xFF1A1F24, NaveButtons.panelColour(1080));
+        assertEquals(0xFF1A1F24, NaveButtons.panelColour(1200));
+        assertEquals(0xFF2B2B2D, NaveButtons.panelColour(1000));
+        // halfway between 1064 (36,39,43) and 1070 (32,36,41)
+        int mid = NaveButtons.panelColour(1067);
+        assertEquals(34, mid >> 16 & 0xFF);
+        assertEquals(42, mid & 0xFF);
+    }
+
+    @Test public void theFocusHaloStaysClearOfTheFramesEdge() {
+        float bottom = NaveButtons.Y + (NaveButtons.KEY_H / 2 + NaveButtons.HALO) * NaveButtons.FOCUS_SCALE;
+        assertTrue(bottom < NaveScreens.VIDEO_H - 4);
     }
 
     @Test public void withTheKeysTheFootLampsGoDark() {
