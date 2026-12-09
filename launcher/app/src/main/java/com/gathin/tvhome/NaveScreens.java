@@ -29,7 +29,7 @@ import java.util.Locale;
  * session plays. Each screen is drawn in a flat box and mapped onto the glass with a perspective matrix, so the text
  * sits in the screen as if the cockpit drew it. The 18 LEDs above the windscreen, dark in the video, light up with
  * the same spectrum, mirrored as in the Ambient app: bass in the two middle LEDs, treble at the ends, with a kick on
- * the bass. Every minute the Tyber symbol takes the place of the clock for 15 s (NaveLogo), swelling on the kick
+ * the bass. Every 30 s the Tyber symbol takes the place of the clock for 12 s (NaveLogo), swelling on the kick
  * while music plays, and the cockpit's own lamps, strip and visors light with the music too (NavePanel). The clock
  * redraws once a minute; the right screen, the LEDs and the panel redraw at about 30 fps only while music plays and
  * Home is in front.
@@ -316,7 +316,7 @@ final class NaveScreens {
 
     /**
      * The left screen: the time, large, and the date under it. Redraws on the minute while Home is in front, and
-     * every minute gives way to the Tyber symbol for 15 s (NaveLogo).
+     * every 30 s gives way to the Tyber symbol for 12 s (NaveLogo).
      */
     @SuppressLint("ViewConstructor")   // built in code only
     private static final class ClockScreen extends Screen {
@@ -431,6 +431,13 @@ final class NaveScreens {
         private boolean playing;
         /** Finds the kicks in the bass of the waveform captures. */
         private final Kick kicks = new Kick();
+        /** The LEDs: each spectrum pair through its own automatic gain, then quick to fall (see LedGain). */
+        private final LedGain[] ledGains = new LedGain[BARS / 2];
+        private final float[] leds = new float[BARS / 2];
+
+        {
+            for (int i = 0; i < ledGains.length; i++) ledGains[i] = new LedGain();
+        }
         /** The kick: 1 on a beat, then fading frame by frame. */
         private float kick;
 
@@ -456,6 +463,8 @@ final class NaveScreens {
             if (!playing) {
                 java.util.Arrays.fill(target, 0);
                 java.util.Arrays.fill(shown, 0);
+                java.util.Arrays.fill(leds, 0);
+                for (LedGain gain : ledGains) gain.reset();
                 kicks.reset();
                 kick = 0;
                 removeCallbacks(frame);
@@ -486,6 +495,10 @@ final class NaveScreens {
             if (!playing) return;
             for (int i = 0; i < BARS; i++) {
                 shown[i] = target[i] > shown[i] ? target[i] : shown[i] * 0.82f + target[i] * 0.18f;
+            }
+            for (int i = 0; i < leds.length; i++) {
+                float lit = ledGains[i].level(Math.max(target[2 * i], target[2 * i + 1]));
+                leds[i] = lit > leds[i] ? lit : leds[i] * LedGain.FALL;
             }
             invalidateFollowers(false);
             kick *= 0.8f;
@@ -562,10 +575,36 @@ final class NaveScreens {
             return max;
         }
 
-        /** How lit the LEDs of spectrum pair bar are, 0 and up (past 1 they stay at full). */
+        /**
+         * How lit the LEDs of spectrum pair bar are, 0 and up (past 1 they stay at full): a little of the bar as it
+         * is, most of it its swing (LedGain), and the kick on the bass.
+         */
         float ledLevel(int bar) {
             float level = Math.max(shown[2 * bar], shown[2 * bar + 1]);
-            return (float) Math.pow(level, 1.5) * 1.15f + (bar < 2 ? 0.6f * kick : 0);
+            return 0.25f * level + leds[bar] + (bar < 2 ? 0.6f * kick : 0);
+        }
+
+        /**
+         * The LEDs' automatic gain for one spectrum pair. The bars sit on a fixed RANGE_DB scale, where loud music keeps
+         * a bar wavering between, say, 0.7 and 0.9, and the LEDs barely moved. Here each pair follows its own recent
+         * floor (rising slowly to the level, dropping at once) and peak (the other way round), and the level is read
+         * between them: that same bar now swings its LEDs from dark to full. MIN_SPAN keeps a near-steady bar from
+         * blowing its noise up.
+         */
+        static final class LedGain {
+            static final float DRIFT = 0.03f, MIN_SPAN = 0.15f, FALL = 0.72f;
+            private float floor = Float.NaN, peak;
+
+            float level(float value) {
+                if (Float.isNaN(floor)) floor = peak = value;
+                floor = value < floor ? value : floor + (value - floor) * DRIFT;
+                peak = value > peak ? value : peak + (value - peak) * DRIFT;
+                return Math.max(0, Math.min(1, (value - floor) / Math.max(MIN_SPAN, peak - floor)));
+            }
+
+            void reset() {
+                floor = Float.NaN;
+            }
         }
 
         @Override

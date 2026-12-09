@@ -81,7 +81,7 @@ public class NaveScreensTest {
         assertTrue(area[0] > 250 && area[2] < 1670);
     }
 
-    @Test public void logoShowsFifteenSecondsEveryTwoMinutesWithFades() {
+    @Test public void logoShowsTwelveSecondsEveryHalfMinuteWithFades() {
         long start = NaveLogo.AT_MS + 10 * NaveLogo.EVERY_MS;
         assertEquals(0, NaveLogo.amount(start - 1), 0f);
         assertEquals(0, NaveLogo.amount(start), 0f);
@@ -89,8 +89,13 @@ public class NaveScreensTest {
         assertEquals(1, NaveLogo.amount(start + 5_000), 0f);
         assertEquals(0, NaveLogo.amount(start + NaveLogo.FOR_MS), 0f);
         assertEquals(0, NaveLogo.amount(start + 60_000), 0f);
-        assertEquals(15_000, NaveLogo.FOR_MS);
-        assertEquals(60_000, NaveLogo.EVERY_MS);
+        assertEquals(12_000, NaveLogo.FOR_MS);
+        assertEquals(30_000, NaveLogo.EVERY_MS);
+        // never while the minute turns (the clock changes then)
+        for (long minute = 0; minute < 10 * 60_000; minute += 60_000) {
+            assertEquals(0, NaveLogo.amount(minute), 0f);
+            assertEquals(0, NaveLogo.amount(minute - 1_000), 0f);
+        }
     }
 
     @Test public void logoWakesOnlyForItsFades() {
@@ -189,5 +194,29 @@ public class NaveScreensTest {
     @Test public void aSteadyBassHasNoKick() {
         NaveScreens.MusicScreen.Kick kick = new NaveScreens.MusicScreen.Kick();
         for (int i = 0; i < 100; i++) assertFalse(kick.hit(30, i * 50L));
+    }
+
+    @Test public void theLedGainSwingsABarThatOnlyWavers() {
+        NaveScreens.MusicScreen.LedGain gain = new NaveScreens.MusicScreen.LedGain();
+        float low = 1, high = 0;
+        // loud music: the bar wavers between 0.7 and 0.9, about twice a second
+        for (int i = 0; i < 300; i++) {
+            float lit = gain.level(0.8f + 0.1f * (float) Math.sin(i * 2 * Math.PI / 15));
+            if (i < 150) continue;
+            low = Math.min(low, lit);
+            high = Math.max(high, lit);
+        }
+        assertTrue("low " + low, low < 0.1f);
+        assertTrue("high " + high, high > 0.9f);
+    }
+
+    @Test public void theLedGainKeepsASteadyBarQuiet() {
+        NaveScreens.MusicScreen.LedGain gain = new NaveScreens.MusicScreen.LedGain();
+        float high = 0;
+        for (int i = 0; i < 300; i++) {
+            float lit = gain.level(0.8f + (i % 2 == 0 ? 0.005f : -0.005f));
+            if (i >= 150) high = Math.max(high, lit);
+        }
+        assertTrue("high " + high, high < 0.1f);
     }
 }

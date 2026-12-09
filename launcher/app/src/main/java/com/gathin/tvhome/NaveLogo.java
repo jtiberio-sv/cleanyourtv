@@ -28,8 +28,8 @@ final class NaveLogo {
     static final float X0 = 23, Y0 = 22, X1 = 470, Y1 = 418;
     /** Width over height of the symbol itself. */
     static final float ASPECT = (X1 - X0) / (Y1 - Y0);
-    /** Every minute, for 15 s, from half past the minute so the clock is not hidden as it turns. */
-    static final long EVERY_MS = 60_000, FOR_MS = 15_000, FADE_MS = 800, AT_MS = 30_000;
+    /** Every 30 s, for 12 s, from 15 s past (and 45 s past) the minute, so the clock is not hidden as it turns. */
+    static final long EVERY_MS = 30_000, FOR_MS = 12_000, FADE_MS = 800, AT_MS = 15_000;
     /** The symbol's height in the flat box, and how much it swells on a kick. */
     static final float HEIGHT = 0.8f, PULSE = 0.1f;
     private static final float GLOW = 12, PULSE_GLOW = 22;
